@@ -6,6 +6,7 @@ use App\Http\Controllers\API\Contracts\ApiController;
 use App\Http\Controllers\Controller;
 use App\Models\Customer;
 use App\Models\CustomerRegistration;
+use App\Models\SourceSms;
 use App\Services\SmsService;
 use App\Support\Access;
 use App\Support\FormQuestions;
@@ -47,39 +48,36 @@ class RegistrationController extends Controller
             ->map(fn($v) => is_string($v) ? trim($v) : $v)->all();
 
         $registration = DB::transaction(function () use ($answers) {
-            // اگر این شماره قبلاً ثبت شده، سرنخ تکراری ساخته نمی‌شود و ثبت نام به همان پرونده اضافه می‌شود
-            $customer = Customer::where('contact_number', $answers['mobile'])->lockForUpdate()->first();
-            $isNew = !$customer;
+            // اگر این شماره قبلاً در سامانه ثبت شده، هیچ چیزی ساخته نمی‌شود و پیامکی هم ارسال نمی‌شود
+            if (Customer::where('contact_number', $answers['mobile'])->lockForUpdate()->exists())
+                return null;
 
-            if ($isNew) {
-                $customer = Customer::create([
-                    'status' => Customer::LEAD,
-                    'name' => $answers['full_name'],
-                    'national_code' => $answers['national_code'],
-                    'address' => $answers['address'],
-                    'contact_number' => $answers['mobile'],
-                    'lead_status' => 4, // تماس گرفته نشد
-                    'description' => 'ثبت نام آنلاین توسط مشتری',
-                    'user_id' => null,
-                ]);
-            } else {
-                // فقط اطلاعات خالی پرونده تکمیل می‌شود
-                $fill = array_filter([
-                    'national_code' => $customer->national_code ? null : $answers['national_code'],
-                    'address' => $customer->address ? null : $answers['address'],
-                ]);
-                if ($fill)
-                    $customer->update($fill);
-            }
+            $customer = Customer::create([
+                'status' => Customer::LEAD,
+                'name' => $answers['full_name'],
+                'national_code' => $answers['national_code'],
+                'address' => $answers['address'],
+                'contact_number' => $answers['mobile'],
+                'lead_status' => 4, // تماس گرفته نشد
+                'description' => 'ثبت نام آنلاین توسط مشتری',
+                'user_id' => null,
+            ]);
 
             return CustomerRegistration::create([
                 'customer_id' => $customer->id,
                 'answers' => $answers,
-                'is_new_customer' => $isNew,
+                'is_new_customer' => true,
             ]);
         });
 
+        if (!$registration)
+            return $this->apiController->respond([
+                'message' => 'شماره موبایل شما قبلاً در سامانه ثبت شده است. کارشناسان ما به‌زودی با شما تماس می‌گیرند.',
+                'duplicate' => true,
+            ], 409);
+
         $this->notifyStaff($registration, $answers);
+        $this->welcomeCustomer($answers['mobile']);
 
         return $this->apiController->respondCreated('ثبت نام شما با موفقیت انجام شد. کارشناسان ما به‌زودی با شما تماس می‌گیرند.');
     }
@@ -106,6 +104,18 @@ class RegistrationController extends Controller
     public static function unseenCount(): int
     {
         return CustomerRegistration::pendingReview()->count();
+    }
+
+    /**
+     * پیامک خوش‌آمدگویی به مشتری؛ متن از قالب «ثبت نام آنلاین» در تنظیمات خوانده می‌شود.
+     * (فقط ارسال می‌شود؛ جدول پیامک‌ها به کاربر ارسال کننده نیاز دارد و این مسیر عمومی است)
+     */
+    private function welcomeCustomer(string $mobile): void
+    {
+        $content = trim((string)SourceSms::where('title', CustomerRegistration::SMS_TEMPLATE_TITLE)->value('description'))
+            ?: CustomerRegistration::DEFAULT_SMS_TEXT;
+
+        $this->smsService->send($mobile, $content);
     }
 
     private function notifyStaff(CustomerRegistration $registration, array $answers): void

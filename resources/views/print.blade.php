@@ -203,6 +203,7 @@
                     <th class="text-center">#</th>
                     <th class="text-center">نوع پرداخت</th>
                     <th class="text-center">مبلغ (ریال)</th>
+                    <th class="text-center">واریز به حساب</th>
                     <th class="text-center">تاریخ</th>
                 </tr>
                 <tbody>
@@ -215,6 +216,7 @@
                         <td>{{ $i }}</td>
                         <td style="font-weight: bold">{{ $item->method }}</td>
                         <td style="font-weight: bold">{{ number_format($item->amount * 10) }}</td>
+                        <td style="font-weight: bold">{{ $item->deposit_account ?: '-' }}</td>
                         <td style="font-weight: bold">{{ $item->jalali_date }}</td>
                     </tr>
                     @php
@@ -225,7 +227,7 @@
                 </tbody>
                 <tr style="-webkit-print-color-adjust: exact; background: #c7c7c7">
                     <td style="font-weight: bold" colspan="2">جمع</td>
-                    <td style="font-weight: bold" colspan="2">
+                    <td style="font-weight: bold" colspan="3">
                         <span>{{ number_format($totalPrice * 10) }}</span>
                         <span> ریال</span>
                     </td>

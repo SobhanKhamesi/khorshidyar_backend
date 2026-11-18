@@ -6,6 +6,7 @@ use App\Http\Controllers\API\Contracts\ApiController;
 use App\Http\Controllers\API\Contracts\ApiHelper;
 use App\Http\Controllers\Controller;
 use App\Models\Automation;
+use App\Models\SourceSms;
 use App\Models\AutomationCustomerSurvey;
 use App\Models\AutomationHomeSurvey;
 use App\Models\AutomationIndustrialSurvey;
@@ -17,6 +18,7 @@ use App\Models\User;
 use App\Services\ProjectProfitService;
 use App\Services\SmsService;
 use App\Support\Access;
+use App\Support\WebRoot;
 use Hekmatinasser\Verta\Verta;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -147,6 +149,7 @@ class AutomationController extends Controller
     private const PAYMENT_RULES = [
         'payments' => 'nullable|array',
         'payments.*.amount' => 'required|numeric|min:0',
+        'payments.*.deposit_account' => 'nullable|string|max:255',
         'cheques' => 'nullable|array',
         'cheques.*.amount' => 'required|numeric|min:0',
     ];
@@ -158,6 +161,7 @@ class AutomationController extends Controller
             $automation->payments()->create([
                 'method' => $payment['method'] ?? null,
                 'amount' => $payment['amount'],
+                'deposit_account' => filled($payment['deposit_account'] ?? null) ? trim($payment['deposit_account']) : null,
                 'date' => !empty($payment['date']) ? Verta::parse($payment['date'])->datetime() : null,
             ]);
         }
@@ -446,11 +450,18 @@ class AutomationController extends Controller
 
     public function SmsSurveys(Automation $automation)
     {
-        $suffix = "\n" . 'تاریخ بازدید : ' . $automation->jalali_visit_date;
+        $automation->loadMissing('expert', 'customer');
+        $expert = $automation->expert;
 
-        $sms = $this->smsService->sendTemplateToCustomer('فرم بازدید', $automation->customer, $suffix);
-        if (!$sms)
-            return $this->apiController->respondError("قالب sms برای 'فرم بازدید' ثبت نشده است.");
+        $body = SourceSms::render(SourceSms::VISIT_TITLE, SourceSms::VISIT_DEFAULT_TEXT, [
+            'date' => ['تاریخ بازدید', $automation->jalali_visit_date ?: '-'],
+            'expert' => ['کارشناس فنی', $expert?->name ?: '-'],
+            'expert_mobile' => ['شماره تماس کارشناس', $expert?->mobile ?: '-'],
+        ]);
+
+        $sms = $this->smsService->sendAndLog($automation->customer, $automation->customer->greeting_name . "\n\n" . $body);
+        if (!$sms->count)
+            return $this->apiController->respondError('درخواست ثبت شد اما ارسال پیامک بازدید ناموفق بود');
 
         return $this->apiController->respondCreated('با موفقیت پیامک ارسال شد');
     }
@@ -521,11 +532,15 @@ class AutomationController extends Controller
 
     private function canSeeProfit(): bool
     {
-        return Access::can('profit.view');
+        return Access::canSeeProfit();
     }
 
     public function update(Request $request)
     {
+        // کارشناس فنی فقط نوع فرم بازدید و مشخصات/آیتم‌های آن را ویرایش می‌کند؛ سایر اطلاعات دست نمی‌خورد
+        if (Access::isTechnicalExpert())
+            return $this->updateSurveyOnly($request);
+
         $this->validate($request, [
             'date' => 'required',
             'customer' => 'required',
@@ -568,6 +583,27 @@ class AutomationController extends Controller
         return $this->apiController->respondUpdated();
     }
 
+    /** ویرایش کارشناس فنی: فقط نوع فرم بازدید و مشخصات آن */
+    private function updateSurveyOnly(Request $request)
+    {
+        $this->validate($request, [
+            'surveyType' => 'nullable|in:1,2,3',
+            'survey' => 'nullable|string',
+            'panel_photo' => 'nullable|image',
+            'required_photos.*' => 'nullable|image',
+        ]);
+
+        $automation = $this->findAutomation($request->input('id'));
+        $survey = $request->input('survey') ? json_decode($request->input('survey'), true) : null;
+
+        DB::transaction(function () use ($request, $automation, $survey) {
+            $automation->update(['survey_type' => $request->input('surveyType')]);
+            $this->saveSurvey($automation, $request->input('surveyType'), $survey, $request);
+        });
+
+        return $this->apiController->respondUpdated();
+    }
+
     /**
      * تغییر درصد معرف فقط برای همین پروژه؛ در هر مرحله‌ای از اتوماسیون قابل انجام است
      * و روی درصد تعریف شده برای مشتری یا پروژه‌های دیگر اثری ندارد.
@@ -585,10 +621,12 @@ class AutomationController extends Controller
             return $this->apiController->respondError('درصد معرف را وارد نمایید');
 
         $automation->update(['referrer_percent' => $percent]);
+        // سهم معرف فقط در مرحله‌ی تکمیل نهایی از سود نهایی محاسبه می‌شود؛ با تغییر درصد، سود دوباره محاسبه می‌شود
+        ProjectProfitService::refreshById($automation->installationService?->id);
 
         return $this->apiController->respondUpdated('درصد معرف این پروژه ویرایش شد', [
             'referrer_percent' => $automation->referrer_percent,
-            'referrer_income' => $automation->referrer_income,
+            'referrer_income' => Access::canSeeProfit() ? $automation->referrer_income : null,
         ]);
     }
 
@@ -738,11 +776,7 @@ class AutomationController extends Controller
             if ($request->hasFile('panel_photo')) {
                 $file = $request->file('panel_photo');
                 $fileName = time() . '_' . uniqid() . '.' . $file->getClientOriginalExtension();
-                $destinationPath = config('webroot.path') . '/assets/panel_photos';
-                if (!is_dir($destinationPath))
-                    mkdir($destinationPath, 0755, true);
-                $file->move($destinationPath, $fileName);
-                $survey['panel_photo'] = 'assets/panel_photos/' . $fileName;
+                $survey['panel_photo'] = WebRoot::store($file, 'assets/panel_photos', $fileName);
             } else {
                 // اگر در حالت ویرایش، عکس جدیدی آپلود نشده، مسیر قبلی رو دست نخورده نگه دار
                 $existing = AutomationHomeSurvey::where('automation_id', $automation->id)->first();
@@ -767,13 +801,9 @@ class AutomationController extends Controller
             // آپلود عکس‌های متعدد صنعتی
             $photoPaths = [];
             if ($request->hasFile('required_photos')) {
-                $destinationPath = config('webroot.path') . '/assets/required_photos';
-                if (!is_dir($destinationPath))
-                    mkdir($destinationPath, 0755, true);
                 foreach ($request->file('required_photos') as $file) {
                     $fileName = $surveyType . '_' . uniqid() . '.' . $file->getClientOriginalExtension();
-                    $file->move($destinationPath, $fileName);
-                    $photoPaths[] = 'assets/required_photos/' . $fileName;
+                    $photoPaths[] = WebRoot::store($file, 'assets/required_photos', $fileName);
                 }
                 $survey['required_photos'] = $photoPaths;
             } else {

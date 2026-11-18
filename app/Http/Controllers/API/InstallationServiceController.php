@@ -38,7 +38,7 @@ class InstallationServiceController extends Controller
 
     private const RELATIONS = [
         'customer', 'automation', 'installerAppointments',
-        'requiredItems.product', 'usedItems.product', 'histories',
+        'requiredItems.product', 'usedItems.product', 'histories', 'survey',
     ];
 
     public function __construct(ApiController $apiController, InstallationSmsNotifier $notifier)
@@ -376,14 +376,56 @@ class InstallationServiceController extends Controller
             $message .= $warnings ? '. ' . implode(' - ', $warnings) : ' و پیامک برای مشتری و نصاب ارسال شد';
         }
 
+        // لینک نظرسنجی تکمیل پروژه برای مشتری
+        $surveyWarning = $this->notifier->sendSurvey($service);
+        $message .= $surveyWarning ? '. ' . $surveyWarning : '. لینک نظرسنجی تکمیل پروژه برای مشتری ارسال شد';
+
         return $this->apiController->respondUpdated($message, $this->present($service->load(self::RELATIONS)));
+    }
+
+    // مشاهده‌ی نتیجه‌ی نظرسنجی توسط مدیر؛ یادآوری و علامت منوی آن برطرف می‌شود
+    public function surveySeen($id)
+    {
+        Access::ensureCan('installation.manage');
+
+        $service = InstallationService::with('survey')->findOrFail($id);
+        $survey = $service->survey;
+        if (!$survey?->is_submitted)
+            return $this->apiController->respondError('مشتری هنوز نظرسنجی این پروژه را ثبت نکرده است');
+
+        if (!$survey->seen_at)
+            $survey->update(['seen_at' => now()]);
+
+        return $this->apiController->respondData($survey);
+    }
+
+    // ارسال مجدد لینک نظرسنجی تکمیل پروژه (فقط پس از تکمیل نهایی)
+    public function sendSurvey($id)
+    {
+        Access::ensureCan('installation.manage');
+
+        $service = InstallationService::findOrFail($id);
+        if ($service->stage !== InstallationService::STAGE_COMPLETED)
+            return $this->apiController->respondError('نظرسنجی فقط پس از تکمیل نهایی سرویس نصب ارسال می‌شود');
+
+        if ($service->survey?->is_submitted)
+            return $this->apiController->respondError('مشتری پیش‌تر نظرسنجی این پروژه را تکمیل کرده است');
+
+        $warning = $this->notifier->sendSurvey($service);
+        if ($warning)
+            return $this->apiController->respondError($warning);
+
+        return $this->apiController->respondUpdated(
+            'لینک نظرسنجی برای مشتری ارسال شد',
+            $this->present($service->load(self::RELATIONS))
+        );
     }
 
     // ================= سود و زیان پروژه (فقط مدیر) =================
 
     public function finance($id)
     {
-        if (!Access::can('profit.view'))
+        if (!Access::canSeeProfit())
             return $this->apiController->respondForbidden();
 
         $service = InstallationService::with('customer')->findOrFail($id);
@@ -401,7 +443,7 @@ class InstallationServiceController extends Controller
     // ثبت هزینه یا دریافتی جانبی؛ می‌تواند یکی از خدمات تعریف شده در محصولات باشد یا عنوان آزاد
     public function storeFinanceItem(Request $request, $id)
     {
-        if (!Access::can('profit.view'))
+        if (!Access::canSeeProfit())
             return $this->apiController->respondForbidden();
 
         $service = InstallationService::findOrFail($id);
@@ -418,7 +460,7 @@ class InstallationServiceController extends Controller
 
     public function updateFinanceItem(Request $request, $id, $itemId)
     {
-        if (!Access::can('profit.view'))
+        if (!Access::canSeeProfit())
             return $this->apiController->respondForbidden();
 
         $item = InstallationServiceFinanceItem::where('installation_service_id', $id)->findOrFail($itemId);
@@ -429,7 +471,7 @@ class InstallationServiceController extends Controller
 
     public function destroyFinanceItem($id, $itemId)
     {
-        if (!Access::can('profit.view'))
+        if (!Access::canSeeProfit())
             return $this->apiController->respondForbidden();
 
         InstallationServiceFinanceItem::where('installation_service_id', $id)->findOrFail($itemId)->delete();
@@ -440,7 +482,7 @@ class InstallationServiceController extends Controller
     // ویرایش قیمت خرید واحد اقلام این پروژه (قیمت در همین پروژه ذخیره می‌شود و روی محصول اثری ندارد)
     public function updateItemPrices(Request $request, $id)
     {
-        if (!Access::can('profit.view'))
+        if (!Access::canSeeProfit())
             return $this->apiController->respondForbidden();
 
         $service = InstallationService::findOrFail($id);
@@ -555,14 +597,11 @@ class InstallationServiceController extends Controller
             'items.*.quantity' => 'required_with:items.*.product_id|numeric|min:0.01',
         ];
 
-        // زمان شروع و پایان هر نصاب با انتخاب خود کاربر پر می‌شود؛
-        // هر سه نقش (panel/wiring/commissioning) ساختار یکسان دارند: installer_id, date, start_time, end_time
+        // هر سه نقش (panel/wiring/commissioning) ساختار یکسان دارند: installer_id, date (ساعت نصب ثبت نمی‌شود)
         foreach ($this->installerRoleKeys() as $roleKey) {
             $rules["installers.$roleKey"] = 'nullable|array';
             $rules["installers.$roleKey.installer_id"] = ['nullable', Rule::exists('users', 'id')->where('role', User::NASSAB)];
             $rules["installers.$roleKey.date"] = 'nullable|string';
-            $rules["installers.$roleKey.start_time"] = 'nullable|date_format:H:i';
-            $rules["installers.$roleKey.end_time"] = "nullable|date_format:H:i|after:installers.$roleKey.start_time";
         }
 
         $this->validate($request, $rules, [
@@ -577,22 +616,22 @@ class InstallationServiceController extends Controller
         $isSingle = $this->installerMode($request) === InstallationService::MODE_SINGLE;
         foreach ($this->activeRoleKeys($request) as $roleKey) {
             $item = $request->input("installers.$roleKey", []);
-            $filled = collect(['installer_id', 'date', 'start_time', 'end_time'])->filter(fn($k) => !empty($item[$k]))->count();
-            if ($filled > 0 && $filled < 4) {
+            $filled = collect(['installer_id', 'date'])->filter(fn($k) => !empty($item[$k]))->count();
+            if ($filled > 0 && $filled < 2) {
                 $label = $isSingle ? 'نصاب پروژه' : InstallationService::ROLE_LABELS[$roleKey];
                 abort(422, "اطلاعات «{$label}» را کامل وارد کنید یا کاملاً خالی بگذارید");
             }
         }
 
         if ($isReferral && !$this->hasAnyInstaller($request))
-            abort(422, 'برای ارجاع، حداقل یک نصاب همراه با تاریخ و ساعت نصب انتخاب کنید');
+            abort(422, 'برای ارجاع، حداقل یک نصاب همراه با تاریخ نصب انتخاب کنید');
     }
 
     private function hasAnyInstaller(Request $request): bool
     {
         foreach ($this->activeRoleKeys($request) as $roleKey) {
             $item = $request->input("installers.$roleKey", []);
-            if (!empty($item['installer_id']) && !empty($item['date']) && !empty($item['start_time']) && !empty($item['end_time']))
+            if (!empty($item['installer_id']) && !empty($item['date']))
                 return true;
         }
         return false;
@@ -654,9 +693,7 @@ class InstallationServiceController extends Controller
             $item = $installers[$roleKey] ?? null;
             $hasData = $item
                 && !empty($item['installer_id'])
-                && !empty($item['date'])
-                && !empty($item['start_time'])
-                && !empty($item['end_time']);
+                && !empty($item['date']);
 
             $existing = InstallerAppointment::where('installation_service_id', $service->id)
                 ->where('type', $typeValue)
@@ -674,8 +711,8 @@ class InstallationServiceController extends Controller
                 'customer_id' => $service->customer_id,
                 'automation_id' => $service->automation_id,
                 'date' => Verta::parse($item['date'])->toCarbon()->format('Y-m-d'),
-                'start_time' => $item['start_time'],
-                'end_time' => $item['end_time'],
+                'start_time' => null,
+                'end_time' => null,
                 'status' => $existing && $existing->status === InstallerAppointment::DONE
                     ? InstallerAppointment::DONE
                     : InstallerAppointment::RESERVED,
@@ -684,8 +721,7 @@ class InstallationServiceController extends Controller
             $isChanged = !$existing
                 || $existing->status === InstallerAppointment::CANCELED
                 || $existing->user_id !== $attributes['user_id']
-                || $existing->date?->format('Y-m-d') !== $attributes['date']
-                || substr((string)$existing->start_time, 0, 5) !== $attributes['start_time'];
+                || $existing->date?->format('Y-m-d') !== $attributes['date'];
 
             $appointment = InstallerAppointment::updateOrCreate(
                 ['installation_service_id' => $service->id, 'type' => $typeValue],
@@ -726,11 +762,11 @@ class InstallationServiceController extends Controller
     }
 
     /**
-     * اطلاعات مالی فقط با دسترسی «سود و زیان پروژه»: سود نهایی قابل مشاهده و قیمت خرید اقلام برای سایرین (مثل نصاب) مخفی می‌شود.
+     * اطلاعات مالی فقط برای مدیر: سود نهایی قابل مشاهده و قیمت خرید اقلام برای سایرین (مثل نصاب) مخفی می‌شود.
      */
     private function present($services)
     {
-        $canSeeProfit = Access::can('profit.view');
+        $canSeeProfit = Access::canSeeProfit();
 
         collect($services instanceof InstallationService ? [$services] : $services)
             ->each(function (InstallationService $service) use ($canSeeProfit) {

@@ -6,6 +6,7 @@ use App\Models\AutomationContract;
 use App\Models\Customer;
 use App\Models\CustomerIntakeForm;
 use App\Models\CustomerRegistration;
+use App\Models\InstallationSurvey;
 use App\Models\Rating;
 use App\Models\Reminder;
 use Carbon\Carbon;
@@ -19,6 +20,7 @@ use Illuminate\Support\Str;
  *  - قراردادی که مشتری امضا کرده و هنوز در کارتابل دیده نشده
  *  - نظرسنجی خدمات پس از فروش با رضایت «ضعیف» که دلیل نارضایتی آن هنوز بررسی نشده
  *  - ثبت نام آنلاین مشتری (سرنخ جدید) که هنوز در «لیست سرنخ ها» دیده نشده
+ *  - نظرسنجی تکمیل پروژه‌ی سرویس نصب که هنوز در «لیست سرویس های نصب» دیده نشده
  *
  * برای هر کاربر و هر رکورد فقط یک یادآوری ساخته می‌شود (فقط رکوردهایی که کاربر به آن‌ها دسترسی دارد).
  * وقتی رکورد مبدا رسیدگی شد (دیده شد / بررسی شد)، یادآوری آن خودکار «تکمیل شده» می‌شود.
@@ -37,6 +39,7 @@ class SystemReminders
             Reminder::TYPE_CONTRACT_SIGNED => self::signedContracts(),
             Reminder::TYPE_POOR_RATING => self::poorRatings(),
             Reminder::TYPE_LEAD_REGISTERED => self::registrations(),
+            Reminder::TYPE_INSTALLATION_SURVEY => self::installationSurveys(),
         ];
 
         $existing = Reminder::where('user_id', $userId)->system()
@@ -126,6 +129,32 @@ class SystemReminders
                 return [$contract->id => [
                     'title' => 'قرارداد «' . ($customer?->name ?? '-') . '»' . ($number ? ' به شماره ' . $number : '') . ' توسط مشتری امضا شد',
                     'description' => 'امضاکننده: ' . ($contract->signer_name ?? '-') . ' — کارتابل «لیست مذاکره و قرارداد»',
+                    'customer_id' => $customer?->id,
+                ]];
+            })
+            ->all();
+    }
+
+    // نظرسنجی تکمیل پروژه‌ای که مشتری ثبت کرده و هنوز در «لیست سرویس های نصب» دیده نشده
+    private static function installationSurveys(): array
+    {
+        if (!Access::can('installation.manage'))
+            return [];
+
+        return InstallationSurvey::with('installationService.customer')
+            ->pendingReview()
+            ->get()
+            ->mapWithKeys(function (InstallationSurvey $survey) {
+                $customer = $survey->installationService?->customer;
+
+                return [$survey->id => [
+                    'title' => 'نظرسنجی تکمیل پروژه‌ی «' . ($customer?->name ?? '-') . '» ثبت شد'
+                        . ($survey->is_completed === false ? ' (نصب تکمیل نشده)' : ''),
+                    'description' => 'تکمیل نصب در تاریخ ' . ($survey->jalali_installation_date ?? '-') . ': '
+                        . ($survey->is_completed ? 'بله' : 'خیر')
+                        . ' — امتیاز: ' . $survey->rating . ' از ۵'
+                        . ($survey->feedback ? ' — نظر مشتری: ' . $survey->feedback : '')
+                        . "\nنتیجه را در «لیست سرویس های نصب» مشاهده کنید.",
                     'customer_id' => $customer?->id,
                 ]];
             })

@@ -38,6 +38,15 @@ class Access
         return self::role() === User::ADMIN;
     }
 
+    /**
+     * سود (ناخالص و نهایی) پروژه‌ها و سهم معرف در هیچ مرحله‌ای جز برای مدیر نمایش داده نمی‌شود
+     * (قابل واگذاری به نقش‌های دیگر از طریق سطوح دسترسی نیست).
+     */
+    public static function canSeeProfit(): bool
+    {
+        return self::isAdmin();
+    }
+
     /** آیا نقش کاربر جاری این دسترسی را دارد؟ (کلیدهای App\Support\Permissions) */
     public static function can(string $permission): bool
     {
@@ -106,6 +115,10 @@ class Access
     /** اتوماسیون فروش: ثبت کننده یا کارشناس فنی آن */
     public static function scopeAutomations(Builder $query): Builder
     {
+        // کارشناس فنی در همه‌ی مراحل فقط اتوماسیون‌هایی را می‌بیند که کارشناس فنی آن است
+        if (self::isTechnicalExpert())
+            return $query->where($query->getModel()->getTable() . '.expert_id', auth()->id());
+
         if (self::seesAllSales())
             return $query;
         if (!self::canUseSales())

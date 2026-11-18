@@ -61,7 +61,7 @@ class Automation extends Model
     const PROFIT_FIELDS = ['gross_sale_amount', 'gross_purchase_cost', 'gross_profit', 'gross_profit_at'];
     protected $hidden = self::PROFIT_FIELDS;
     public $with = ['customer', 'orders', 'expert', 'failure', 'comments', 'contractItems', 'payments', 'cheques', 'user', 'intakeForm', 'contract'];
-    public $appends = ['jalali_date', 'jalali_visit_date', 'sabtKonande', 'referrer_income'];
+    public $appends = ['jalali_date', 'jalali_visit_date', 'sabtKonande'];
 
     protected $casts = [
         'referrer_percent' => 'integer',
@@ -104,13 +104,20 @@ class Automation extends Model
         ]);
     }
 
-    // سهم معرف از این پروژه (تومان) = مبلغ نهایی × درصد معرف همین پروژه
+    // سهم معرف از این پروژه (تومان) = درصد معرف × سود نهایی پروژه؛
+    // فقط وقتی سرویس نصب به مرحله‌ی تکمیل نهایی رسیده باشد (در مراحل میانی محاسبه نمی‌شود)
     public function getReferrerIncomeAttribute()
     {
-        if ($this->referrer_percent === null || $this->final_price === null)
+        if ($this->referrer_percent === null)
             return null;
 
-        return (int)round((float)$this->final_price * $this->referrer_percent / 100);
+        $service = InstallationService::withoutEagerLoads()
+            ->where('automation_id', $this->id)
+            ->where('stage', InstallationService::STAGE_COMPLETED)
+            ->latest()
+            ->first(['id', 'referrer_amount']);
+
+        return $service?->referrer_amount;
     }
 
 

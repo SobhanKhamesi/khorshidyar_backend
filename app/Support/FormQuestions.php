@@ -8,6 +8,7 @@ use Illuminate\Validation\Rule;
 /**
  * ابزار مشترک فرم‌های عمومی سوال‌محور (فرم ثبت نام مشتری و فرم اولیه اتوماسیون).
  * هر سوال: key, type, title و به‌صورت اختیاری required (پیش‌فرض true), options, max, label, suffix, placeholder
+ * و depends_on (کلید یک سوال عددی؛ سوال فقط وقتی آن مقدار بزرگتر از صفر باشد نمایش داده می‌شود و اجباری است)
  * انواع: text, national_code, digits, mobile, phone, number, textarea, single, multiple
  */
 class FormQuestions
@@ -26,8 +27,11 @@ class FormQuestions
     {
         $rules = [];
         foreach ($questions as $q) {
-            $presence = ($q['required'] ?? true) ? 'required' : 'nullable';
-            $rules[$q['key']] = array_merge([$presence], match ($q['type']) {
+            // depends_on: سوال فقط وقتی مقدار سوال عددی دیگر بزرگتر از صفر است اجباری است (مثل ظرفیت کولر)
+            $presence = isset($q['depends_on'])
+                ? ['nullable', Rule::requiredIf(fn() => (float)self::latinDigits((string)request()->input($q['depends_on'])) > 0)]
+                : [($q['required'] ?? true) ? 'required' : 'nullable'];
+            $rules[$q['key']] = array_merge($presence, match ($q['type']) {
                 'text' => ['string', 'max:' . ($q['maxlength'] ?? 100)],
                 'national_code' => ['digits:10'],
                 'digits' => ['digits_between:5,20'],

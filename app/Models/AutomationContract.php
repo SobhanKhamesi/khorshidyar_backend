@@ -214,6 +214,7 @@ class AutomationContract extends Model
             'payments' => $automation->payments->map(fn($p) => [
                 'method' => $p->method,
                 'amount' => (float)$p->amount,
+                'deposit_account' => $p->deposit_account,
                 'date' => $jalali($p->date),
             ])->values()->all(),
             'cheques' => $automation->cheques->map(fn($c) => [

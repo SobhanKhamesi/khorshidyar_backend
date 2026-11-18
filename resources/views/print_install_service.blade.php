@@ -228,15 +228,13 @@
     @if($installerRows->contains(fn($row) => $row['appointment'] !== null))
         <div class="card-header mt-2 print-tile" style="border: 1px solid blue;border-radius: 0.7rem">
             <div>
-                تایم های نصب
+                تاریخ های نصب
             </div>
             <table class="table table-bordered mt-1" id="installer-times-table">
                 <tr>
                     <th class="text-center">نقش</th>
                     <th class="text-center">نصاب</th>
                     <th class="text-center">تاریخ</th>
-                    <th class="text-center">ساعت شروع</th>
-                    <th class="text-center">ساعت پایان</th>
                     <th class="text-center no-print">حذف</th>
                 </tr>
                 <tbody>
@@ -246,8 +244,6 @@
                             <td style="font-weight: bold">{{ $row['label'] }}</td>
                             <td style="font-weight: bold">{{ $row['appointment']->installer->name ?? '-' }}</td>
                             <td style="font-weight: bold">{{ (new \Hekmatinasser\Verta\Verta($row['appointment']->date))->format('Y/m/d') }}</td>
-                            <td style="font-weight: bold">{{ $row['appointment']->start_time }}</td>
-                            <td style="font-weight: bold">{{ $row['appointment']->end_time }}</td>
                             <td class="text-center no-print">
                                 <button type="button" class="btn-remove-installer" onclick="removeInstallerRow(this)" title="حذف این نصاب از پرینت">✕</button>
                             </td>

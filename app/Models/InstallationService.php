@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class InstallationService extends Model
 {
@@ -73,10 +74,6 @@ class InstallationService extends Model
         'after_sale' => 'خدمات پس از فروش',
     ];
 
-    // این ثابت دیگر برای محاسبه‌ی خودکار ساعت پایان استفاده نمی‌شود، چون
-    // کاربر خودش ساعت شروع و پایان هر نوبت را انتخاب می‌کند. فقط برای
-    // مقادیر پیش‌فرض نمایشی (در صورت نیاز) نگه داشته شده است.
-    const DEFAULT_APPOINTMENT_DURATION_MINUTES = 60;
 
 
     protected $fillable = [
@@ -93,6 +90,7 @@ class InstallationService extends Model
         'stage',
         'completed_at',
         'final_profit',        // سود نهایی پروژه (توسط ProjectProfitService محاسبه می‌شود)
+        'referrer_amount',     // سهم معرف (فقط پس از تکمیل نهایی، از سود نهایی)
         'wage_generated_keys', // دستمزدهای خودکاری که قبلاً ایجاد شده‌اند تا پس از حذف دستی دوباره ساخته نشوند
     ];
 
@@ -100,7 +98,7 @@ class InstallationService extends Model
     public $appends = ['jalali_date', 'jalali_survey_date', 'stage_label'];
 
     // اطلاعات سود فقط برای مدیر نمایش داده می‌شود
-    protected $hidden = ['final_profit', 'wage_generated_keys'];
+    protected $hidden = ['final_profit', 'referrer_amount', 'wage_generated_keys'];
 
     protected $casts = [
         'survey_date' => 'date',
@@ -108,6 +106,7 @@ class InstallationService extends Model
         'stage' => 'integer',
         'installer_mode' => 'integer',
         'final_profit' => 'integer',
+        'referrer_amount' => 'integer',
         'wage_generated_keys' => 'array',
     ];
 
@@ -224,6 +223,12 @@ class InstallationService extends Model
             'stage' => $stage,
             'description' => $description,
         ]);
+    }
+
+    // نظرسنجی تکمیل پروژه (پس از تکمیل نهایی برای مشتری ارسال می‌شود)
+    public function survey(): HasOne
+    {
+        return $this->hasOne(InstallationSurvey::class);
     }
 
     public function afterSalesServices(): HasMany

@@ -20,6 +20,7 @@ class AutomationPayment extends Model
         'automation_id',
         'method',
         'amount',
+        'deposit_account', // حسابی که مبلغ به آن واریز شده
         'date',
     ];
 

@@ -58,7 +58,7 @@ class AutomationHomeSurvey extends Model
 
     public function getPanelPhotoUrlAttribute()
     {
-        return $this->panel_photo ? config('webroot.url') . '/' . $this->panel_photo : null;
+        return $this->panel_photo ? \App\Support\WebRoot::url($this->panel_photo) : null;
     }
 
     public function automation()

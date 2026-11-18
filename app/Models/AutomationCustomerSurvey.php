@@ -37,7 +37,7 @@ class AutomationCustomerSurvey extends Model
 
     protected $fillable = [
         'automation_id', 'full_name', 'national_code', 'city', 'mobile', 'property_type', 'address',
-        'request_types', 'water_cooler_count', 'gas_cooler_count', 'fridge', 'water_pump', 'lighting', 'other_consumers',
+        'request_types', 'water_cooler_count', 'water_cooler_capacity', 'gas_cooler_count', 'gas_cooler_capacity', 'fridge', 'water_pump', 'lighting', 'other_consumers',
         'capacity', 'description', 'bill_images', 'signer_name', 'signature', 'agreed_at',
         // فرم قدیمی
         'bill_id', 'available_area', 'install_place', 'building_age', 'ownership', 'goal', 'surface_material',
@@ -74,7 +74,12 @@ class AutomationCustomerSurvey extends Model
                 'options' => ['نیروگاه متصل به شبکه', 'آفگرید / برق اضطراری', 'نیروگاه هیبریدی با باتری', 'فقط مشاوره و بازدید']],
 
             ['section' => 3, 'key' => 'water_cooler_count', 'type' => 'number', 'required' => false, 'maxvalue' => 1000, 'title' => 'تعداد کولر آبی'],
+            // ظرفیت فقط وقتی تعداد کولر وارد شده نمایش داده می‌شود و اجباری است (depends_on)؛ برای چند دستگاه ظرفیت هر کدام نوشته شود
+            ['section' => 3, 'key' => 'water_cooler_capacity', 'type' => 'text', 'depends_on' => 'water_cooler_count', 'maxlength' => 190,
+                'title' => 'ظرفیت کولر آبی (چند هزار)', 'placeholder' => 'مثلاً ۴ هزار؛ برای چند دستگاه: ۱ دستگاه ۴ هزار و ۱ دستگاه ۷ هزار'],
             ['section' => 3, 'key' => 'gas_cooler_count', 'type' => 'number', 'required' => false, 'maxvalue' => 1000, 'title' => 'تعداد کولر گازی'],
+            ['section' => 3, 'key' => 'gas_cooler_capacity', 'type' => 'text', 'depends_on' => 'gas_cooler_count', 'maxlength' => 190,
+                'title' => 'ظرفیت کولر گازی (چند هزار)', 'placeholder' => 'مثلاً ۱۸ هزار؛ برای چند دستگاه: ۱ دستگاه ۱۸ هزار و ۱ دستگاه ۲۴ هزار'],
             ['section' => 3, 'key' => 'fridge', 'type' => 'text', 'required' => false, 'title' => 'یخچال / فریزر'],
             ['section' => 3, 'key' => 'water_pump', 'type' => 'text', 'required' => false, 'title' => 'پمپ آب'],
             ['section' => 3, 'key' => 'lighting', 'type' => 'text', 'required' => false, 'title' => 'روشنایی'],
@@ -86,6 +91,16 @@ class AutomationCustomerSurvey extends Model
             ['section' => 5, 'key' => 'description', 'type' => 'textarea', 'required' => false, 'title' => 'توضیحات تکمیلی مشتری',
                 'placeholder' => 'توضیحات درباره مصرف برق، محل نصب پنل، متراژ پشت‌بام یا زمین، سایه‌اندازی، نوع سازه موردنظر و انتظارات متقاضی'],
         ];
+    }
+
+    protected static function booted(): void
+    {
+        // بدون کولر، ظرفیت آن هم ذخیره نمی‌شود (هم فرم مشتری و هم فرم کارشناس)
+        static::saving(function (self $survey) {
+            foreach (self::questions() as $q)
+                if (isset($q['depends_on']) && !((float)$survey->getAttribute($q['depends_on']) > 0))
+                    $survey->setAttribute($q['key'], null);
+        });
     }
 
     public static function keys(): array
@@ -112,7 +127,10 @@ class AutomationCustomerSurvey extends Model
 
     public function getRowsAttribute(): array
     {
-        $rows = FormQuestions::rows(self::questions(), fn($key) => $this->getAttribute($key));
+        // سوال وابسته (ظرفیت کولر) فقط وقتی سوال اصلی پاسخ دارد نمایش داده می‌شود
+        $questions = array_values(array_filter(self::questions(),
+            fn($q) => !isset($q['depends_on']) || (float)$this->getAttribute($q['depends_on']) > 0));
+        $rows = FormQuestions::rows($questions, fn($key) => $this->getAttribute($key));
 
         // پاسخ‌های فرم قدیمی (فقط اگر مقدار داشته باشند)
         $legacy = array_filter(CustomerRegistration::questions(), fn($q) => in_array($q['key'], self::LEGACY_KEYS, true));

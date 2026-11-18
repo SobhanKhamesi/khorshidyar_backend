@@ -21,7 +21,7 @@ use Illuminate\Support\Facades\DB;
  *           − هزینه‌ی واقعی اقلام مصرفی نصب (مقدار مصرف × قیمت خرید واحد؛ جدا از کالاهای فاکتور، مثل باتری و سیم)
  *           − دستمزدها (دریافتی افراد از پروژه در پروفایل)
  *           − هزینه‌های جانبی
- *           − سهم معرف (فقط خرید از ما)
+ *           − سهم معرف (فقط خرید از ما و فقط در مرحله‌ی تکمیل نهایی = درصد معرف × سود نهایی قبل از سهم معرف)
  *
  * سود ناخالص اولیه روی خود فروش (automation) ثابت ذخیره شده و این محاسبات آن را تغییر نمی‌دهند.
  */
@@ -37,10 +37,14 @@ class ProjectProfitService
         if (!$service)
             return null;
 
-        $profit = self::breakdown($service)['final_profit'];
+        $breakdown = self::breakdown($service);
+        $profit = $breakdown['final_profit'];
 
         // بدون رویداد مدل تا حلقه‌ی به‌روزرسانی ایجاد نشود
-        DB::table('installation_services')->where('id', $service->id)->update(['final_profit' => $profit]);
+        DB::table('installation_services')->where('id', $service->id)->update([
+            'final_profit' => $profit,
+            'referrer_amount' => $breakdown['is_final'] && $breakdown['referrer_percent'] ? $breakdown['referrer_amount'] : null,
+        ]);
 
         return $profit;
     }
@@ -112,15 +116,20 @@ class ProjectProfitService
         $itemsCost = (int)$items->sum('total');
         $wagesTotal = (int)$wages->sum('amount');
         $costsTotal = (int)$costs->sum('amount');
-        $referrerPercent = $automation?->referrer_percent;
-        $referrerAmount = $automation && $referrerPercent ? (int)round($saleAmount * $referrerPercent / 100) : 0;
-
         $revenue = $saleAmount + $incomeTotal;
         $afterItems = $revenue - $invoiceCost - $itemsCost;
+        $profitBeforeReferrer = $afterItems - $wagesTotal - $costsTotal;
+
+        // سهم معرف فقط در مرحله‌ی تکمیل نهایی و فقط از سود نهایی پروژه محاسبه می‌شود (در مراحل میانی محاسبه نمی‌شود)
+        $isFinal = $service->stage === InstallationService::STAGE_COMPLETED;
+        $referrerPercent = $automation?->referrer_percent;
+        $referrerAmount = $isFinal && $referrerPercent && $profitBeforeReferrer > 0
+            ? (int)round($profitBeforeReferrer * $referrerPercent / 100)
+            : 0;
 
         return [
             'is_internal' => (bool)$automation,
-            'is_final' => $service->stage === InstallationService::STAGE_COMPLETED,
+            'is_final' => $isFinal,
             'gross' => $automation ? [
                 'sale_amount' => $automation->gross_sale_amount,
                 'purchase_cost' => $automation->gross_purchase_cost,
@@ -142,8 +151,9 @@ class ProjectProfitService
             'costs' => $costs,
             'costs_total' => $costsTotal,
             'referrer_percent' => $referrerPercent,
+            'profit_before_referrer' => $profitBeforeReferrer,
             'referrer_amount' => $referrerAmount,
-            'final_profit' => $afterItems - $wagesTotal - $costsTotal - $referrerAmount,
+            'final_profit' => $profitBeforeReferrer - $referrerAmount,
         ];
     }
 

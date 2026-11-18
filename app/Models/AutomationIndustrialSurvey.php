@@ -45,7 +45,7 @@ class AutomationIndustrialSurvey extends Model
             return [];
 
         return array_map(function ($path) {
-            return config('webroot.url') . '/' . $path;
+            return \App\Support\WebRoot::url($path);
         }, $this->required_photos);
     }
     public function automation()

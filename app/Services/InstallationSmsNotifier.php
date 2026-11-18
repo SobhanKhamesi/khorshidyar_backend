@@ -3,8 +3,10 @@
 namespace App\Services;
 
 use App\Models\InstallationService;
+use App\Models\InstallationSurvey;
 use App\Models\InstallerAppointment;
 use App\Models\Sms;
+use App\Models\SourceSms;
 use Hekmatinasser\Verta\Verta;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
@@ -68,14 +70,13 @@ class InstallationSmsNotifier
             return $warnings;
 
         // برای مشتری همه‌ی نصاب‌های فعال این سرویس فرستاده می‌شود تا تصویر کامل داشته باشد
-        $lines = $service->activeAppointments()->with('installer')->orderBy('date')->orderBy('start_time')->get()
+        $lines = $service->activeAppointments()->with('installer')->orderBy('date')->get()
             ->map(function (InstallerAppointment $appointment) {
                 $date = (new Verta($appointment->date))->format('Y/m/d');
-                $time = substr((string)$appointment->start_time, 0, 5);
                 $mobile = $appointment->installer?->mobile ?: '-';
 
                 return "نصاب: {$appointment->installer?->name}\n"
-                    . "تاریخ نصب: {$date} ساعت {$time}\n"
+                    . "تاریخ نصب: {$date}\n"
                     . "شماره تماس نصاب: {$mobile}";
             })
             ->implode("\n\n");
@@ -88,6 +89,35 @@ class InstallationSmsNotifier
             $warnings[] = 'ارسال پیامک اطلاعات نصاب به مشتری ناموفق بود';
 
         return $warnings;
+    }
+
+    /**
+     * لینک نظرسنجی تکمیل پروژه برای مشتری (پس از تکمیل نهایی نصب).
+     * @return string|null هشدار قابل نمایش در صورت عدم ارسال
+     */
+    public function sendSurvey(InstallationService $service): ?string
+    {
+        try {
+            $customer = $service->customer;
+            if (!$customer)
+                return 'مشتری این سرویس نصب مشخص نیست و لینک نظرسنجی ارسال نشد';
+
+            $survey = InstallationSurvey::getOrCreateFor($service);
+            $content = $customer->greeting_name . "\n\n" . SourceSms::renderWithLink(
+                    InstallationSurvey::SMS_TEMPLATE_TITLE, InstallationSurvey::DEFAULT_SMS_TEXT,
+                    $survey->link, 'لینک صفحه نظرسنجی : '
+                );
+
+            $sms = $this->smsService->sendAndLog($customer, $content);
+            if (!$sms->count)
+                return 'ارسال پیامک لینک نظرسنجی به مشتری ناموفق بود';
+
+            $survey->update(['sms_sent_at' => now()]);
+            return null;
+        } catch (Throwable $e) {
+            report($e);
+            return 'ارسال لینک نظرسنجی با خطا مواجه شد';
+        }
     }
 
     private function log(string $body, string $mobile, bool $sent): void

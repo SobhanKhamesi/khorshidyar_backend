@@ -22,6 +22,11 @@ class CustomerRegistration extends Model
 
     protected $keyType = 'string';
 
+    // قالب پیامک خوش‌آمدگویی که پس از ثبت نام برای مشتری ارسال می‌شود (متن از تنظیمات > قالب پیامک قابل ویرایش است)
+    const SMS_TEMPLATE_TITLE = 'ثبت نام آنلاین';
+
+    const DEFAULT_SMS_TEXT = "به خانواده خورشید یار یزد خوش آمدید.\nمنتظر تماس کارشناسان ما باشید.";
+
     protected $fillable = ['customer_id', 'answers', 'is_new_customer', 'seen_at'];
 
     protected $casts = [

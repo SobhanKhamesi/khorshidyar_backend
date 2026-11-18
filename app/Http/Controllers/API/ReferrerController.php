@@ -7,7 +7,9 @@ use App\Http\Controllers\API\Contracts\ApiController;
 use App\Http\Controllers\API\Contracts\ApiHelper;
 use App\Models\Automation;
 use App\Models\Customer;
+use App\Models\InstallationService;
 use App\Models\Referrer;
+use Illuminate\Support\Facades\DB;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 
@@ -84,17 +86,22 @@ class ReferrerController extends Controller
             ->tap(fn($q) => Access::scopeCustomers($q))
             ->orderByDesc('created_at')->get();
 
-        $incomes = Automation::query()->toBase()
-            ->whereIn('customer_id', $data->pluck('id'))
-            ->where('status', Automation::SUCCESS)
-            ->whereNotNull('referrer_percent')
-            ->groupBy('customer_id')
-            ->selectRaw('customer_id, count(*) as projects_count, round(sum(final_price * referrer_percent / 100)) as income')
+        // سهم معرف فقط از پروژه‌هایی که سرویس نصبشان تکمیل نهایی شده و از سود نهایی محاسبه شده است
+        $incomes = DB::table('automations')
+            ->join('installation_services', 'installation_services.automation_id', '=', 'automations.id')
+            ->whereIn('automations.customer_id', $data->pluck('id'))
+            ->where('automations.status', Automation::SUCCESS)
+            ->whereNotNull('automations.referrer_percent')
+            ->where('installation_services.stage', InstallationService::STAGE_COMPLETED)
+            ->groupBy('automations.customer_id')
+            ->selectRaw('automations.customer_id, count(distinct automations.id) as projects_count, sum(coalesce(installation_services.referrer_amount, 0)) as income')
             ->get()
             ->keyBy('customer_id');
 
+        // سهم معرف (مبلغ) فقط برای مدیر
+        $canSeeProfit = Access::canSeeProfit();
         foreach ($data as $customer) {
-            $customer->setAttribute('referrer_income', (int)($incomes[$customer->id]->income ?? 0));
+            $customer->setAttribute('referrer_income', $canSeeProfit ? (int)($incomes[$customer->id]->income ?? 0) : null);
             $customer->setAttribute('referrer_projects_count', (int)($incomes[$customer->id]->projects_count ?? 0));
         }
 
@@ -122,7 +129,8 @@ class ReferrerController extends Controller
                 "invoice_number" => $automation->invoice_number,
                 "purchase_amount" => $automation->final_price,
                 "purchase_introducer_percent" => $automation->referrer_percent,
-                "purchase_introducer_income" => $automation->referrer_income,
+                // سهم معرف (مبلغ) فقط برای مدیر
+                "purchase_introducer_income" => Access::canSeeProfit() ? $automation->referrer_income : null,
                 "purchase_jalali_date" => $automation->jalali_date,
             ];
 

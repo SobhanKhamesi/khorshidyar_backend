@@ -16,6 +16,7 @@ use App\Http\Controllers\API\IntakeFormController;
 use App\Http\Controllers\API\RegistrationController;
 use App\Http\Controllers\API\ProfileController;
 use App\Http\Controllers\API\RatingController;
+use App\Http\Controllers\API\InstallationSurveyController;
 use App\Http\Controllers\API\ReferrerController;
 use App\Http\Controllers\API\RemindersController;
 use App\Http\Controllers\API\ServiceTypeController;
@@ -47,6 +48,9 @@ Route::post('user/login', [UsersController::class, 'login'])->name('login');
 
 Route::get('survey/{token}', [RatingController::class, 'show']);
 Route::post('survey/{token}', [RatingController::class, 'submit']);
+// نظرسنجی تکمیل پروژه‌ی سرویس نصب (بدون ورود)
+Route::get('installation-survey/{token}', [InstallationSurveyController::class, 'show']);
+Route::post('installation-survey/{token}', [InstallationSurveyController::class, 'submit']);
 
 // صفحه ثبت نام عمومی مشتری با لینک ثابت؛ پس از ثبت نام سرنخ ساخته می‌شود (بدون ورود)
 Route::get('register', [RegistrationController::class, 'show']);
@@ -328,6 +332,8 @@ Route::middleware('auth:sanctum')->group(callback: function () {
         Route::post('{id}/send-to-review', [InstallationServiceController::class, 'sendToReview']);
         Route::post('{id}/review', [InstallationServiceController::class, 'review']);
         Route::post('{id}/complete', [InstallationServiceController::class, 'complete']);
+        Route::post('{id}/send-survey', [InstallationServiceController::class, 'sendSurvey']);
+        Route::post('{id}/survey-seen', [InstallationServiceController::class, 'surveySeen']);
         // سود و زیان پروژه
         Route::get('{id}/finance', [InstallationServiceController::class, 'finance']);
         Route::post('{id}/finance-items', [InstallationServiceController::class, 'storeFinanceItem']);

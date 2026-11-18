@@ -10,6 +10,7 @@ use App\Models\Automation;
 use App\Models\Check;
 use App\Models\Customer;
 use App\Models\InstallationService;
+use App\Models\InstallationSurvey;
 use App\Models\Rating;
 use App\Models\Reminder;
 use App\Support\Access;
@@ -109,6 +110,8 @@ class MainController extends Controller
             'contract_signed_count' => ContractController::unseenSignedCount(),
             // نظرسنجی‌های خدمات پس از فروش با سطح «ضعیف» که دلیل نارضایتی‌شان هنوز بررسی نشده
             'poor_rating_count' => Access::can('after_sales.review_ratings') ? Rating::needsReview()->count() : 0,
+            // نظرسنجی‌های تکمیل پروژه‌ی سرویس نصب که ثبت شده و هنوز دیده نشده‌اند
+            'installation_survey_count' => Access::can('installation.manage') ? InstallationSurvey::pendingReview()->count() : 0,
             // تعداد آیتم‌های زنگوله (با تغییر آن، فرانت لیست زنگوله را دوباره دریافت می‌کند)
             'notifications_count' => $this->expiredChecksQuery()->count() + $this->expiredRemindersQuery()->count(),
             // نقش و دسترسی‌های فعلی کاربر (تغییرات ادمین در سطوح دسترسی بدون ورود مجدد اعمال می‌شود)
