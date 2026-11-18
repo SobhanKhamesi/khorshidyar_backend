@@ -152,7 +152,7 @@ class ContractController extends Controller
     {
         $customer = $contract->automation->customer;
         $content = $customer->greeting_name . "\n\n"
-            . "قرارداد نیروگاه خورشیدی شما با شرکت خورشید یار یزد آماده است.\n"
+            . "قرارداد نیروگاه خورشیدی شما با شرکت خورشیدیار یزد آماده است.\n"
             . "لطفاً از طریق لینک زیر قرارداد را مطالعه و امضا نمایید:\n"
             . $contract->link();
 

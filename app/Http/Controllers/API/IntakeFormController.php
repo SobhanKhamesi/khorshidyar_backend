@@ -199,7 +199,7 @@ class IntakeFormController extends Controller
 
         $this->notifyStaff($form, $answers);
 
-        return $this->apiController->respondCreated('درخواست بازدید و پیش‌قرارداد اولیه شما با موفقیت ثبت شد. کارشناسان خورشید یار یزد به‌زودی با شما تماس می‌گیرند.');
+        return $this->apiController->respondCreated('درخواست بازدید و پیش‌قرارداد اولیه شما با موفقیت ثبت شد. کارشناسان خورشیدیار یزد به‌زودی با شما تماس می‌گیرند.');
     }
 
     // ---------- مسیرهای کارتابل ----------

@@ -34,7 +34,6 @@ class RegistrationController extends Controller
     public function show()
     {
         return $this->apiController->respondData([
-            'intro' => CustomerRegistration::intro(),
             'questions' => CustomerRegistration::questions(),
         ]);
     }

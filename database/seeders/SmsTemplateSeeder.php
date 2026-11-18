@@ -22,7 +22,7 @@ class SmsTemplateSeeder extends Seeder
 
         $templates = [
             // LeadsController: پس از ثبت سرنخ
-            'خوش آمدگویی' => 'به خانواده خورشیدیار خوش آمدید.',
+            'خوش آمدگویی' => 'به خانواده خورشیدیار یزد خوش آمدید.',
             // AutomationController: پس از فروش موفق
             'تشکر از خرید' => 'از اعتماد و خرید شما سپاسگزاریم.',
             // AutomationController: ارسال لینک فرم بازدید

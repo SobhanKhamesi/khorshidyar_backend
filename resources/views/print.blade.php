@@ -91,7 +91,7 @@
     <div class="card-header print-tile" style="border: 1px solid blue;border-radius: 0.7rem">
         <div class="row text-center" style="align-items: center;">
             <div class="col text-center" id="title">
-                شرکت خورشیدیار
+                شرکت خورشیدیار یزد
             </div>
             <div class="col">
 {{--                <img src="{{ config('webroot.assets') }}/picture/logo-ivaz.png" alt="logo-ivaz" style="max-width: 7rem">--}}
