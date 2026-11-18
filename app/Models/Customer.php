@@ -232,7 +232,14 @@ class Customer extends Model
 
     public function getSabtKonandeAttribute()
     {
-        return $this->user?->name;
+        // سرنخی که خود مشتری از صفحه ثبت نام آنلاین ثبت کرده، ثبت کننده ندارد
+        return $this->user_id ? $this->user?->name : 'ثبت نام آنلاین';
+    }
+
+    // آخرین فرم ثبت نام آنلاین (صفحه ثبت نام عمومی)
+    public function registration()
+    {
+        return $this->hasOne(CustomerRegistration::class, 'customer_id')->latestOfMany('created_at');
     }
 
     public function getJalaliCreatedAttribute()

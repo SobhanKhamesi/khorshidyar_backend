@@ -96,7 +96,9 @@ class Access
         $id = auth()->id();
         $table = $query->getModel()->getTable();
 
+        // سرنخ‌های ثبت نام آنلاین (بدون ثبت کننده) برای همه کاربران فروش قابل مشاهده‌اند
         return $query->where(fn($q) => $q->where("$table.user_id", $id)
+            ->orWhereNull("$table.user_id")
             ->orWhereIn("$table.id", Automation::withoutEagerLoads()->select('customer_id')
                 ->where(fn($a) => $a->where('user_id', $id)->orWhere('expert_id', $id))));
     }

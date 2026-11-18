@@ -5,6 +5,7 @@ namespace App\Support;
 use App\Models\AutomationContract;
 use App\Models\Customer;
 use App\Models\CustomerIntakeForm;
+use App\Models\CustomerRegistration;
 use App\Models\Rating;
 use App\Models\Reminder;
 use Carbon\Carbon;
@@ -17,6 +18,7 @@ use Illuminate\Support\Str;
  *  - فرم اولیه‌ای که مشتری/سرنخ تکمیل کرده و هنوز در کارتابل دیده نشده
  *  - قراردادی که مشتری امضا کرده و هنوز در کارتابل دیده نشده
  *  - نظرسنجی خدمات پس از فروش با رضایت «ضعیف» که دلیل نارضایتی آن هنوز بررسی نشده
+ *  - ثبت نام آنلاین مشتری (سرنخ جدید) که هنوز در «لیست سرنخ ها» دیده نشده
  *
  * برای هر کاربر و هر رکورد فقط یک یادآوری ساخته می‌شود (فقط رکوردهایی که کاربر به آن‌ها دسترسی دارد).
  * وقتی رکورد مبدا رسیدگی شد (دیده شد / بررسی شد)، یادآوری آن خودکار «تکمیل شده» می‌شود.
@@ -34,6 +36,7 @@ class SystemReminders
             Reminder::TYPE_INTAKE_FORM => self::intakeForms(),
             Reminder::TYPE_CONTRACT_SIGNED => self::signedContracts(),
             Reminder::TYPE_POOR_RATING => self::poorRatings(),
+            Reminder::TYPE_LEAD_REGISTERED => self::registrations(),
         ];
 
         $existing = Reminder::where('user_id', $userId)->system()
@@ -91,6 +94,21 @@ class SystemReminders
                 'title' => 'فرم اولیه توسط ' . self::customerKind($form->customer) . ' «' . ($form->customer?->name ?? '-') . '» تکمیل شد',
                 'description' => 'فرم اولیه تکمیل شده در کارتابل «لیست درخواست ها» منتظر بررسی است.',
                 'customer_id' => $form->customer_id,
+            ]])
+            ->all();
+    }
+
+    private static function registrations(): array
+    {
+        return CustomerRegistration::with('customer')
+            ->pendingReview()
+            ->get()
+            ->mapWithKeys(fn(CustomerRegistration $registration) => [$registration->id => [
+                'title' => 'سرنخ جدید «' . ($registration->customer?->name ?? '-') . '» از طریق صفحه ثبت نام آنلاین ثبت شد',
+                'description' => 'شماره تماس: ' . ($registration->customer?->contact_number ?? '-')
+                    . "
+فرم ثبت نام را در «لیست سرنخ ها» بررسی و با مشتری تماس بگیرید.",
+                'customer_id' => $registration->customer_id,
             ]])
             ->all();
     }

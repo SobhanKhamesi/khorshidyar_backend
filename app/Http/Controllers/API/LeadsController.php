@@ -35,6 +35,8 @@ class LeadsController extends Controller
     public function index()
     {
         $data = Customer::withStats()
+            // فرم ثبت نام آنلاین (بدون پاسخ‌ها؛ فقط برای نمایش برچسب و زنگوله در لیست)
+            ->with(['registration' => fn($q) => $q->select('customer_registrations.id', 'customer_registrations.customer_id', 'customer_registrations.seen_at', 'customer_registrations.created_at', 'customer_registrations.is_new_customer')])
             ->where('status', Customer::LEAD)
             ->tap(fn($q) => Access::scopeCustomers($q))
             ->orderByDesc('created_at')

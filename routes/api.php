@@ -13,6 +13,7 @@ use App\Http\Controllers\API\OpportunitiesController;
 use App\Http\Controllers\API\ProductCategoryController;
 use App\Http\Controllers\API\ContractController;
 use App\Http\Controllers\API\IntakeFormController;
+use App\Http\Controllers\API\RegistrationController;
 use App\Http\Controllers\API\ProfileController;
 use App\Http\Controllers\API\RatingController;
 use App\Http\Controllers\API\ReferrerController;
@@ -47,7 +48,11 @@ Route::post('user/login', [UsersController::class, 'login'])->name('login');
 Route::get('survey/{token}', [RatingController::class, 'show']);
 Route::post('survey/{token}', [RatingController::class, 'submit']);
 
-// فرم اولیه‌ای که مشتری از طریق لینک پیامک شده تکمیل می‌کند (بدون ورود)
+// صفحه ثبت نام عمومی مشتری با لینک ثابت؛ پس از ثبت نام سرنخ ساخته می‌شود (بدون ورود)
+Route::get('register', [RegistrationController::class, 'show']);
+Route::post('register', [RegistrationController::class, 'submit'])->middleware('throttle:5,1');
+
+// فرم اولیه (درخواست بازدید و پیش‌قرارداد اولیه) که مشتری از طریق لینک پیامک شده تکمیل می‌کند (بدون ورود)
 Route::get('intake/{token}', [IntakeFormController::class, 'show']);
 Route::post('intake/{token}', [IntakeFormController::class, 'submit'])->middleware('throttle:10,1');
 
@@ -158,7 +163,8 @@ Route::middleware('auth:sanctum')->group(callback: function () {
             Route::post('store', [LeadsController::class, 'store']);
             Route::post('update', [LeadsController::class, 'update']);
             Route::post('destroy', [LeadsController::class, 'destroy']);
-
+            // فرم ثبت نام آنلاین سرنخ (با مشاهده، اعلان آن خوانده می‌شود)
+            Route::get('registration/{customer}', [RegistrationController::class, 'answers']);
 
             Route::get('{customer}', [LeadsController::class, 'show']);
 

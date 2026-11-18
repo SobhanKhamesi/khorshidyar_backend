@@ -103,6 +103,8 @@ class MainController extends Controller
             'installation_service_count' => $installation_service_count,
             // فرم‌های اولیه‌ای که مشتری تکمیل کرده و هنوز در کارتابل دیده نشده‌اند
             'intake_form_count' => IntakeFormController::unseenSubmittedCount(),
+            // سرنخ‌هایی که خود مشتری از صفحه ثبت نام آنلاین ثبت کرده و هنوز در لیست سرنخ ها دیده نشده‌اند
+            'lead_registration_count' => RegistrationController::unseenCount(),
             // قراردادهایی که مشتری امضا کرده و هنوز در کارتابل دیده نشده‌اند
             'contract_signed_count' => ContractController::unseenSignedCount(),
             // نظرسنجی‌های خدمات پس از فروش با سطح «ضعیف» که دلیل نارضایتی‌شان هنوز بررسی نشده

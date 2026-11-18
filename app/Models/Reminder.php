@@ -33,11 +33,13 @@ class Reminder extends Model
     const TYPE_INTAKE_FORM = 2;       // فرم اولیه توسط مشتری/سرنخ تکمیل شده
     const TYPE_CONTRACT_SIGNED = 3;   // قرارداد توسط مشتری امضا شده
     const TYPE_POOR_RATING = 4;       // نظرسنجی خدمات پس از فروش با رضایت «ضعیف»
+    const TYPE_LEAD_REGISTERED = 5;   // ثبت نام آنلاین مشتری (سرنخ جدید از صفحه ثبت نام)
 
     const SYSTEM_TYPES = [
         self::TYPE_INTAKE_FORM,
         self::TYPE_CONTRACT_SIGNED,
         self::TYPE_POOR_RATING,
+        self::TYPE_LEAD_REGISTERED,
     ];
 
 

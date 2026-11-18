@@ -14,18 +14,22 @@ use App\Models\SourceSms;
 use App\Services\SmsService;
 use Carbon\Carbon;
 use App\Support\Access;
+use App\Support\FormQuestions;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\Rule;
 
 /**
- * فرم اولیه‌ای که مشتری/سرنخ خودش تکمیل می‌کند:
+ * فرم اولیه («فرم درخواست بازدید و پیش‌قرارداد اولیه») که مشتری/سرنخ خودش تکمیل می‌کند:
  * ۱) کاربر از صفحه ثبت درخواست، لینک فرم را برای مشتری پیامک می‌کند و درخواست در کارتابل ساخته می‌شود.
- * ۲) مشتری از طریق لینک عمومی فرم را تکمیل می‌کند.
+ * ۲) مشتری از طریق لینک عمومی فرم را تکمیل، تأیید و امضا می‌کند.
  * ۳) پس از تکمیل، به کاربران پیامک ارسال و در کارتابل اعلان نمایش داده می‌شود.
+ *
+ * (صفحه ثبت نام عمومی مشتری که سرنخ می‌سازد در RegistrationController است.)
  */
 class IntakeFormController extends Controller
 {
+    const MAX_BILL_IMAGES = 3;
+
     private ApiController $apiController;
     private ApiHelper $apiHelper;
     private SmsService $smsService;
@@ -113,14 +117,18 @@ class IntakeFormController extends Controller
 
         return $this->apiController->respondData([
             'is_submitted' => $form->is_submitted,
-            'intro' => CustomerIntakeForm::intro(),
+            'intro' => AutomationCustomerSurvey::intro(),
+            'agreement' => AutomationCustomerSurvey::agreement(),
+            'sections' => AutomationCustomerSurvey::SECTIONS,
             'questions' => AutomationCustomerSurvey::questions(),
+            'max_bill_images' => self::MAX_BILL_IMAGES,
             // مقادیر اولیه از اطلاعات ثبت شده مشتری
             'defaults' => $form->is_submitted ? (object)[] : [
                 'full_name' => $customer?->name,
                 'national_code' => $customer?->national_code,
-                'address' => $customer?->address,
                 'mobile' => $customer?->contact_number,
+                'city' => $customer?->city,
+                'address' => $customer?->address,
             ],
         ]);
     }
@@ -133,20 +141,40 @@ class IntakeFormController extends Controller
         if ($form->is_submitted)
             return $this->apiController->respondError('این فرم قبلاً تکمیل و ارسال شده است');
 
-        // ارقام فارسی فقط در پاسخ‌های عددی تبدیل می‌شوند (گزینه‌هایی مثل «از ۶ تا ۱۰ سال» باید عیناً بمانند)
-        $numeric = collect(AutomationCustomerSurvey::questions())
-            ->whereIn('type', ['national_code', 'digits', 'number', 'mobile'])->pluck('key')->all();
-        $request->merge(collect($request->only($numeric))
-            ->map(fn($v) => is_string($v) ? self::latinDigits(trim($v)) : $v)->all());
-        $answers = $this->validate($request, $this->rules(), $this->messages());
+        $questions = AutomationCustomerSurvey::questions();
+        FormQuestions::normalize($request, $questions);
+        $answers = $this->validate($request, FormQuestions::rules($questions) + [
+                'agree' => ['accepted'],
+                'signer_name' => ['required', 'string', 'max:100'],
+                'signature' => ['required', 'string', 'max:500000', 'regex:/^data:image\/png;base64,[A-Za-z0-9+\/=]+$/'],
+                'bill_images' => ['nullable', 'array', 'max:' . self::MAX_BILL_IMAGES],
+                'bill_images.*' => ['string', 'max:3000000', 'regex:/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/'],
+            ], FormQuestions::messages($questions) + [
+                'agree.accepted' => 'لطفاً تأییدیه متقاضی را مطالعه و تأیید کنید',
+                'signer_name.required' => 'نام متقاضی را برای تأیید فرم وارد کنید',
+                'signature.required' => 'لطفاً فرم را امضا کنید',
+                'signature.regex' => 'تصویر امضا نامعتبر است',
+                'signature.max' => 'تصویر امضا بیش از حد بزرگ است',
+                'bill_images.max' => 'حداکثر ' . self::MAX_BILL_IMAGES . ' تصویر قابل بارگذاری است',
+                'bill_images.*.max' => 'حجم تصویر بارگذاری شده بیش از حد مجاز است',
+                'bill_images.*.regex' => 'فایل بارگذاری شده باید تصویر باشد',
+            ]);
+
+        $survey = [];
+        foreach (AutomationCustomerSurvey::keys() as $key)
+            $survey[$key] = ($answers[$key] ?? null) === '' ? null : ($answers[$key] ?? null);
+        $survey['request_types'] = array_values($survey['request_types'] ?? []);
+        $survey += [
+            'bill_images' => array_values($answers['bill_images'] ?? []),
+            'signer_name' => trim($answers['signer_name']),
+            'signature' => $answers['signature'],
+            'agreed_at' => Carbon::now(),
+        ];
 
         // پاسخ‌ها به‌عنوان فرم بازدید «ثبت شده از مشتری» روی همین درخواست ذخیره می‌شوند و بعداً در سامانه قابل ویرایش‌اند
-        DB::transaction(function () use ($form, $answers) {
+        DB::transaction(function () use ($form, $survey) {
             if ($form->automation_id) {
-                AutomationCustomerSurvey::updateOrCreate(
-                    ['automation_id' => $form->automation_id],
-                    collect($answers)->only(AutomationCustomerSurvey::keys())->all()
-                );
+                AutomationCustomerSurvey::updateOrCreate(['automation_id' => $form->automation_id], $survey);
                 // اگر هنوز فرم بازدیدی (خانگی/صنعتی) برای درخواست ثبت نشده، نوع فرم بازدید «ثبت شده از مشتری» می‌شود
                 // ستون survey_type مقدار null نمی‌پذیرد و «بدون فرم» به‌صورت ۰ ذخیره می‌شود
                 Automation::whereKey($form->automation_id)
@@ -162,6 +190,7 @@ class IntakeFormController extends Controller
             $fill = array_filter([
                 'national_code' => $customer->national_code ? null : $answers['national_code'],
                 'address' => $customer->address ? null : $answers['address'],
+                'city' => $customer->city ? null : $answers['city'],
                 'contact_number1' => ($customer->contact_number1 || $answers['mobile'] === $customer->contact_number) ? null : $answers['mobile'],
             ]);
             if ($fill)
@@ -170,7 +199,7 @@ class IntakeFormController extends Controller
 
         $this->notifyStaff($form, $answers);
 
-        return $this->apiController->respondCreated('فرم شما با موفقیت ثبت شد. کارشناسان ما به‌زودی با شما تماس می‌گیرند.');
+        return $this->apiController->respondCreated('درخواست بازدید و پیش‌قرارداد اولیه شما با موفقیت ثبت شد. کارشناسان خورشید یار یزد به‌زودی با شما تماس می‌گیرند.');
     }
 
     // ---------- مسیرهای کارتابل ----------
@@ -220,7 +249,7 @@ class IntakeFormController extends Controller
             Customer::OPPORTUNITY => 'فرصت',
             default => 'مشتری',
         };
-        $content = "فرم اولیه توسط {$kind} «" . ($customer?->name ?? $answers['full_name'] ?? '-') . "» تکمیل شد.\n"
+        $content = "فرم درخواست بازدید و پیش‌قرارداد اولیه توسط {$kind} «" . ($customer?->name ?? $answers['full_name'] ?? '-') . "» تکمیل شد.\n"
             . 'شماره تماس: ' . ($answers['mobile'] ?? '-') . "\n"
             . 'جهت بررسی به کارتابل «درخواست ها» مراجعه نمایید.';
 
@@ -233,50 +262,6 @@ class IntakeFormController extends Controller
             'sent_at' => Carbon::now(),
             'customer_id' => $customer?->id,
             'user_id' => $form->sent_by,
-        ]);
-    }
-
-    private function rules(): array
-    {
-        $rules = [];
-        foreach (AutomationCustomerSurvey::questions() as $q) {
-            $rules[$q['key']] = match ($q['type']) {
-                'text' => ['required', 'string', 'max:100'],
-                'national_code' => ['required', 'digits:10'],
-                'digits' => ['required', 'digits_between:5,20'],
-                'textarea' => ['required', 'string', 'max:1000'],
-                'number' => ['required', 'numeric', 'min:0', 'max:2000000000'],
-                'single' => ['required', Rule::in($q['options'])],
-                'multiple' => ['required', 'array', 'min:1', 'max:' . ($q['max'] ?? count($q['options']))],
-                'mobile' => ['required', 'regex:/^09\d{9}$/'],
-            };
-            if ($q['type'] === 'multiple')
-                $rules[$q['key'] . '.*'] = [Rule::in($q['options'])];
-        }
-
-        return $rules;
-    }
-
-    private function messages(): array
-    {
-        $messages = [
-            'national_code.digits' => 'کد ملی باید ۱۰ رقم باشد',
-            'bill_id.digits_between' => 'شناسه قبض برق معتبر نیست',
-            'mobile.regex' => 'شماره موبایل معتبر نیست (مانند ۰۹۱۲۳۴۵۶۷۸۹)',
-            'available_area.numeric' => 'فضای در دسترس را به عدد وارد کنید',
-            'surface_material.max' => 'حداکثر ۲ گزینه برای جنس سطح انتخاب کنید',
-        ];
-        foreach (AutomationCustomerSurvey::questions() as $q)
-            $messages[$q['key'] . '.required'] = 'لطفاً «' . $q['title'] . '» را تکمیل کنید';
-
-        return $messages;
-    }
-
-    private static function latinDigits(string $value): string
-    {
-        return strtr($value, [
-            '۰' => '0', '۱' => '1', '۲' => '2', '۳' => '3', '۴' => '4', '۵' => '5', '۶' => '6', '۷' => '7', '۸' => '8', '۹' => '9',
-            '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4', '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
         ]);
     }
 }

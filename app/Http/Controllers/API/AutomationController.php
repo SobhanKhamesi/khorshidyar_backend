@@ -812,7 +812,7 @@ class AutomationController extends Controller
             $value = $s[$key] ?? null;
             $data[$key] = $value === '' ? null : $value;
         }
-        $data['surface_material'] = array_values((array)($data['surface_material'] ?? []));
+        $data['request_types'] = array_values((array)($data['request_types'] ?? []));
 
         return $data;
     }
