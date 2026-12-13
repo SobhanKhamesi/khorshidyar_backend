@@ -40,6 +40,8 @@ return [
         'timeout' => env('RAYGAN_SMS_TIMEOUT', 10),
         // شماره‌هایی که اعلان تکمیل فرم اولیه توسط مشتری برایشان پیامک می‌شود (جدا شده با ویرگول)
         'staff_mobiles' => array_values(array_filter(array_map('trim', explode(',', (string)env('STAFF_NOTIFY_MOBILES', ''))))),
+        // شماره مدیر که با هر ثبت نام از طریق لینک ثبت نام عمومی پیامک دریافت می‌کند (جدا شده با ویرگول)
+        'admin_mobiles' => array_values(array_filter(array_map('trim', explode(',', (string)env('ADMIN_NOTIFY_MOBILES', '09134607310'))))),
     ],
 
     // آدرس فرانت‌اند (برای لینک‌هایی که در پیامک ارسال می‌شوند)

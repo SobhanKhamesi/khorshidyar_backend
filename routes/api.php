@@ -296,6 +296,8 @@ Route::middleware('auth:sanctum')->group(callback: function () {
         Route::post('contract/{automation}', [ContractController::class, 'save']);
         Route::post('contract/{automation}/approve', [ContractController::class, 'approve']);
         Route::post('contract/{automation}/resend', [ContractController::class, 'resend']);
+        Route::post('contract/{automation}/amendment', [ContractController::class, 'startAmendment']);
+        Route::get('contract/{automation}/revisions/{revision}', [ContractController::class, 'showRevision']);
         Route::post('success', [AutomationController::class, 'success']);
         Route::get('cancel/{automation}', [AutomationController::class, 'cancel']);
         Route::post('store', [AutomationController::class, 'store']);

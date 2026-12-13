@@ -35,6 +35,7 @@ class Reminder extends Model
     const TYPE_POOR_RATING = 4;       // نظرسنجی خدمات پس از فروش با رضایت «ضعیف»
     const TYPE_LEAD_REGISTERED = 5;   // ثبت نام آنلاین مشتری (سرنخ جدید از صفحه ثبت نام)
     const TYPE_INSTALLATION_SURVEY = 6; // نظرسنجی تکمیل پروژه‌ی سرویس نصب توسط مشتری ثبت شده
+    const TYPE_AFTER_SALES_FOLLOW_UP = 7; // سررسید پیگیری خدمات پس از فروشی که خودکار از سرویس نصب ساخته شده
 
     const SYSTEM_TYPES = [
         self::TYPE_INTAKE_FORM,
@@ -42,6 +43,7 @@ class Reminder extends Model
         self::TYPE_POOR_RATING,
         self::TYPE_LEAD_REGISTERED,
         self::TYPE_INSTALLATION_SURVEY,
+        self::TYPE_AFTER_SALES_FOLLOW_UP,
     ];
 
 

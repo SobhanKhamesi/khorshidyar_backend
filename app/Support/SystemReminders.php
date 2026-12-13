@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Models\AfterSalesService;
 use App\Models\AutomationContract;
 use App\Models\Customer;
 use App\Models\CustomerIntakeForm;
@@ -21,6 +22,7 @@ use Illuminate\Support\Str;
  *  - نظرسنجی خدمات پس از فروش با رضایت «ضعیف» که دلیل نارضایتی آن هنوز بررسی نشده
  *  - ثبت نام آنلاین مشتری (سرنخ جدید) که هنوز در «لیست سرنخ ها» دیده نشده
  *  - نظرسنجی تکمیل پروژه‌ی سرویس نصب که هنوز در «لیست سرویس های نصب» دیده نشده
+ *  - سررسید پیگیری خدمات پس از فروشی که خودکار از سرویس نصب ساخته شده و هنوز تکمیل/لغو نشده
  *
  * برای هر کاربر و هر رکورد فقط یک یادآوری ساخته می‌شود (فقط رکوردهایی که کاربر به آن‌ها دسترسی دارد).
  * وقتی رکورد مبدا رسیدگی شد (دیده شد / بررسی شد)، یادآوری آن خودکار «تکمیل شده» می‌شود.
@@ -40,6 +42,7 @@ class SystemReminders
             Reminder::TYPE_POOR_RATING => self::poorRatings(),
             Reminder::TYPE_LEAD_REGISTERED => self::registrations(),
             Reminder::TYPE_INSTALLATION_SURVEY => self::installationSurveys(),
+            Reminder::TYPE_AFTER_SALES_FOLLOW_UP => self::afterSalesFollowUps(),
         ];
 
         $existing = Reminder::where('user_id', $userId)->system()
@@ -158,6 +161,28 @@ class SystemReminders
                     'customer_id' => $customer?->id,
                 ]];
             })
+            ->all();
+    }
+
+    /**
+     * خدمات پس از فروشی که با تکمیل نهایی سرویس نصب خودکار ساخته شده‌اند (بدون پیامک)؛
+     * از تاریخ پیگیری (REMINDER_AFTER_DAYS روز بعد) یادآوری نمایش داده می‌شود تا خدمت تکمیل یا لغو شود.
+     */
+    private static function afterSalesFollowUps(): array
+    {
+        return Access::scopeAfterSales(AfterSalesService::withoutEagerLoads()->with('customer'))
+            ->where('source', AfterSalesService::SOURCE_INSTALLATION_REMINDER)
+            ->pending()
+            ->whereNotNull('follow_up_date')
+            ->whereDate('follow_up_date', '<=', Carbon::today())
+            ->get()
+            ->mapWithKeys(fn(AfterSalesService $service) => [$service->id => [
+                'title' => 'زمان پیگیری خدمات پس از فروش «' . ($service->customer?->name ?? '-') . '» فرا رسیده است',
+                'description' => 'این خدمت پس از تکمیل نهایی سرویس نصب به‌صورت خودکار ثبت شده است.'
+                    . ($service->customer?->contact_number ? "\nشماره تماس مشتری: " . $service->customer->contact_number : '')
+                    . "\nبا مشتری تماس گرفته و نتیجه را در «خدمات پس از فروش» ثبت کنید.",
+                'customer_id' => $service->customer_id,
+            ]])
             ->all();
     }
 

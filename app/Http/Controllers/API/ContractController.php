@@ -7,6 +7,8 @@ use App\Http\Controllers\API\Contracts\ApiHelper;
 use App\Http\Controllers\Controller;
 use App\Models\Automation;
 use App\Models\AutomationContract;
+use App\Models\AutomationContractRevision;
+use App\Models\AutomatonComment;
 use App\Models\Sms;
 use App\Models\User;
 use App\Support\Access;
@@ -61,6 +63,22 @@ class ContractController extends Controller
             'signer_name' => $contract->signer_name,
             'signature' => $contract->signature,
             'can_approve' => Access::can('sales.approve_contract'),
+            // اصلاحیه (افزایش / کاهش) روی قرارداد امضا شده
+            'revision' => $contract->revision,
+            'amendment_reason' => $contract->amendment_reason,
+            'can_amend' => $contract->status === AutomationContract::SIGNED && Access::canManageSalesStages(),
+            'revisions' => $contract->revisions()->with('approver:id,name', 'archiver:id,name')->get()
+                ->map(fn(AutomationContractRevision $r) => [
+                    'revision' => $r->revision,
+                    'title' => $r->revision ? 'اصلاحیه شماره ' . $r->revision : 'قرارداد اصلی',
+                    'total' => (float)($r->snapshot['total'] ?? 0),
+                    'amendment_reason' => $r->amendment_reason,
+                    'signer_name' => $r->signer_name,
+                    'signed_at' => $jalali($r->signed_at),
+                    'approved_by' => $r->approver?->name,
+                    'archived_by' => $r->archiver?->name,
+                    'archived_at' => $jalali($r->created_at),
+                ])->values(),
         ];
     }
 
@@ -85,7 +103,7 @@ class ContractController extends Controller
 
         $contract = $this->contractFor($automation);
         if ($contract->status === AutomationContract::SIGNED)
-            return $this->apiController->respondError('این قرارداد توسط مشتری امضا شده و قابل ویرایش نیست');
+            return $this->apiController->respondError('این قرارداد توسط مشتری امضا شده است؛ برای افزایش یا کاهش، ابتدا اصلاحیه‌ی قرارداد را باز کنید');
 
         $fields = collect($request->input('fields'))
             ->only(array_keys(AutomationContract::fieldLabels()))
@@ -136,6 +154,61 @@ class ContractController extends Controller
         );
     }
 
+    /**
+     * اصلاحیه‌ی قرارداد امضا شده (افزایش / کاهش): نسخه‌ی امضا شده بایگانی و قرارداد برای ویرایش باز می‌شود؛
+     * پس از ویرایش اقلام/مبلغ/پرداخت‌ها، تایید ادمین و ارسال لینک، مشتری باید دوباره امضا کند.
+     */
+    public function startAmendment(Request $request, Automation $automation)
+    {
+        Access::ensureAutomation($automation);
+        if (!Access::canManageSalesStages())
+            return $this->apiController->respondError('اصلاحیه‌ی قرارداد امضا شده فقط برای مدیر مجاز است');
+
+        $this->validate($request, ['reason' => 'required|string|max:1000'], [
+            'reason.required' => 'علت اصلاحیه (افزایش یا کاهش قرارداد) را وارد کنید',
+        ]);
+
+        $contract = $this->contractFor($automation);
+        if ($contract->status !== AutomationContract::SIGNED)
+            return $this->apiController->respondError('فقط قرارداد امضا شده نیاز به اصلاحیه دارد؛ این قرارداد هنوز قابل ویرایش است');
+
+        $contract->reopenForAmendment($request->input('reason'));
+        $contract->refresh();
+        self::logAmendment($automation, $contract, $request->input('reason'));
+
+        return $this->apiController->respondUpdated(
+            'اصلاحیه شماره ' . $contract->revision . ' باز شد؛ پس از اعمال تغییرات و تایید ادمین، لینک برای امضای مجدد مشتری ارسال می‌شود',
+            $this->payload($contract)
+        );
+    }
+
+    // سابقه‌ی باز شدن اصلاحیه در کامنت‌های اتوماسیون
+    public static function logAmendment(Automation $automation, AutomationContract $contract, ?string $reason): void
+    {
+        AutomatonComment::create([
+            'automation_id' => $automation->id,
+            'user_id' => auth()->id(),
+            'content' => 'اصلاحیه شماره ' . $contract->revision . ' قرارداد باز شد؛ قرارداد امضا شده‌ی قبلی بایگانی شد و نیاز به امضای مجدد مشتری است.'
+                . (filled($reason) ? "\nعلت: " . $reason : ''),
+        ]);
+    }
+
+    // مشاهده‌ی متن و امضای یک نسخه‌ی بایگانی شده (قرارداد اصلی یا اصلاحیه‌ی قبلی)
+    public function showRevision(Automation $automation, $revision)
+    {
+        Access::ensureAutomation($automation);
+        $archived = $this->contractFor($automation)->revisions()->where('revision', (int)$revision)->firstOrFail();
+        $jalali = fn($date) => $date ? (new Verta($date))->format('Y/m/d ساعت H:i') : null;
+
+        return $this->apiController->respondData([
+            'revision' => $archived->revision,
+            'data' => $archived->snapshot,
+            'signer_name' => $archived->signer_name,
+            'signature' => $archived->signature,
+            'signed_at' => $jalali($archived->signed_at),
+        ]);
+    }
+
     public function resend(Automation $automation)
     {
         Access::ensureAutomation($automation);
@@ -152,8 +225,11 @@ class ContractController extends Controller
     {
         $customer = $contract->automation->customer;
         $content = $customer->greeting_name . "\n\n"
-            . "قرارداد نیروگاه خورشیدی شما با شرکت خورشیدیار یزد آماده است.\n"
-            . "لطفاً از طریق لینک زیر قرارداد را مطالعه و امضا نمایید:\n"
+            . ($contract->revision
+                ? $contract->documentTitle() . " نیروگاه خورشیدی شما با شرکت خورشیدیار یزد آماده است.\n"
+                . "لطفاً از طریق لینک زیر متن اصلاح شده را مطالعه و مجدداً امضا نمایید:\n"
+                : "قرارداد نیروگاه خورشیدی شما با شرکت خورشیدیار یزد آماده است.\n"
+                . "لطفاً از طریق لینک زیر قرارداد را مطالعه و امضا نمایید:\n")
             . $contract->link();
 
         $sms = $this->smsService->sendAndLog($customer, $content);
@@ -234,7 +310,7 @@ class ContractController extends Controller
             return;
 
         $customer = $contract->automation->customer;
-        $content = 'قرارداد «' . ($customer?->name ?? '-') . '» به شماره ' . ($contract->snapshot['fields']['contract_number'] ?? '-')
+        $content = $contract->documentTitle() . ' «' . ($customer?->name ?? '-') . '» به شماره ' . ($contract->snapshot['fields']['contract_number'] ?? '-')
             . ' توسط مشتری امضا شد.' . "\nامضاکننده: " . $contract->signer_name;
 
         $sent = $this->smsService->sendMany($mobiles, $content);

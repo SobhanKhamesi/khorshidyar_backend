@@ -14,7 +14,6 @@ use App\Models\InstallerAppointment;
 use App\Models\Product;
 use App\Models\User;
 use App\Models\UserProjectEarning;
-use App\Services\AfterSalesSmsNotifier;
 use App\Services\InstallationSmsNotifier;
 use App\Services\ProjectProfitService;
 use App\Support\Access;
@@ -339,7 +338,7 @@ class InstallationServiceController extends Controller
         if ($service->stage !== InstallationService::STAGE_APPROVED)
             return $this->apiController->respondError('تکمیل نهایی فقط پس از تایید کارشناس فنی امکان‌پذیر است');
 
-        $afterSales = DB::transaction(function () use ($request, $service) {
+        DB::transaction(function () use ($request, $service) {
             $service->update([
                 'stage' => InstallationService::STAGE_COMPLETED,
                 'status' => InstallationService::FINAL,
@@ -352,7 +351,9 @@ class InstallationServiceController extends Controller
             ProjectProfitService::refresh($service);
 
             if (!$service->afterSalesServices()->exists()) {
-                return AfterSalesService::create([
+                // برای این ردیف پیامکی ارسال نمی‌شود؛ پس از REMINDER_AFTER_DAYS روز یادآوری سیستمی آن نمایش داده می‌شود
+                // (App\Support\SystemReminders::afterSalesFollowUps)
+                AfterSalesService::create([
                     'customer_id' => $service->customer_id,
                     'installation_service_id' => $service->id,
                     // مسئول خدمات پس از فروش، نصاب خود پروژه است
@@ -364,17 +365,10 @@ class InstallationServiceController extends Controller
                     'source' => AfterSalesService::SOURCE_INSTALLATION_REMINDER,
                 ]);
             }
-
-            return null;
         });
 
-        $message = 'سرویس نصب تکمیل نهایی شد و ردیف خدمات پس از فروش ایجاد شد';
-
-        // پیامک ثبت خدمات پس از فروش (مشتری: نام/شماره نصاب و تاریخ مراجعه، نصاب: کار جدید در کارتابل)
-        if ($afterSales) {
-            $warnings = app(AfterSalesSmsNotifier::class)->notifyRegistered($afterSales);
-            $message .= $warnings ? '. ' . implode(' - ', $warnings) : ' و پیامک برای مشتری و نصاب ارسال شد';
-        }
+        $message = 'سرویس نصب تکمیل نهایی شد و ردیف خدمات پس از فروش ایجاد شد'
+            . ' (یادآوری پیگیری آن ' . AfterSalesService::REMINDER_AFTER_DAYS . ' روز بعد نمایش داده می‌شود)';
 
         // لینک نظرسنجی تکمیل پروژه برای مشتری
         $surveyWarning = $this->notifier->sendSurvey($service);

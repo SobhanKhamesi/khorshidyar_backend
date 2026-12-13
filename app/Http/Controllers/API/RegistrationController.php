@@ -120,7 +120,11 @@ class RegistrationController extends Controller
 
     private function notifyStaff(CustomerRegistration $registration, array $answers): void
     {
-        $mobiles = config('services.raygan_sms.staff_mobiles', []);
+        // مدیر (ADMIN_NOTIFY_MOBILES) + کاربران اعلان (STAFF_NOTIFY_MOBILES)، بدون تکرار
+        $mobiles = array_values(array_unique(array_merge(
+            config('services.raygan_sms.admin_mobiles', []),
+            config('services.raygan_sms.staff_mobiles', [])
+        )));
         if (!$mobiles)
             return;
 

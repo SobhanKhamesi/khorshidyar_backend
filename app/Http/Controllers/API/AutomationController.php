@@ -215,7 +215,8 @@ class AutomationController extends Controller
             return $this->apiController->respondError('تغییری برای ثبت ارسال نشده است');
         }
 
-        DB::transaction(function () use ($request, $automation, $oldPrice, $invoiceChanged, $paymentsChanged, $descriptionChanged) {
+        $contractReopened = false;
+        DB::transaction(function () use ($request, $automation, $oldPrice, $invoiceChanged, $paymentsChanged, $descriptionChanged, &$contractReopened) {
             if ($request->has('orders'))
                 $this->addOrder($request->input('orders') ?? [], $automation);
 
@@ -247,12 +248,24 @@ class AutomationController extends Controller
                 'content' => 'اصلاحیه فاکتور / روش پرداخت ثبت شد. ' . implode(' - ', $parts)
                     . ($request->filled('reason') ? "\nعلت: " . $request->input('reason') : ''),
             ]);
+
+            // افزایش یا کاهش قرارداد امضا شده: اگر مبلغ، اقلام یا پرداخت‌ها با متن امضا شده فرق کند،
+            // نسخه‌ی امضا شده بایگانی و قرارداد برای تایید ادمین و امضای مجدد مشتری باز می‌شود
+            $contract = $automation->contract;
+            if (($invoiceChanged || $paymentsChanged) && $contract?->signedContentDiffers()) {
+                $reason = $request->filled('reason') ? $request->input('reason') : 'اصلاحیه فاکتور / روش پرداخت: ' . implode(' - ', $parts);
+                $contract->reopenForAmendment($reason);
+                ContractController::logAmendment($automation, $contract->refresh(), $reason);
+                $contractReopened = true;
+            }
         });
 
         // سود ناخالص اولیه ثابت می‌ماند؛ فقط سود نهایی سرویس نصب (که بر مبنای مبلغ نهایی فعلی است) به‌روز می‌شود
         ProjectProfitService::refreshById($automation->installationService?->id);
 
-        return $this->apiController->respondUpdated('اصلاحیه با موفقیت ثبت شد');
+        return $this->apiController->respondUpdated($contractReopened
+            ? 'اصلاحیه ثبت شد. قرارداد امضا شده تغییر کرد و برای اصلاحیه باز شد؛ پس از تایید ادمین، لینک برای امضای مجدد مشتری ارسال می‌شود'
+            : 'اصلاحیه با موفقیت ثبت شد');
     }
 
     // بازگرداندن فروش ناموفق به مرحله درخواست

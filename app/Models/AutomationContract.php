@@ -6,6 +6,7 @@ use App\Support\PersianNumber;
 use Hekmatinasser\Verta\Verta;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
@@ -28,12 +29,13 @@ class AutomationContract extends Model
     const SIGNED = 2;    // امضا شده توسط مشتری
 
     protected $fillable = [
-        'automation_id', 'token', 'status', 'fields', 'snapshot', 'approved_by', 'approved_at', 'sms_sent', 'sent_at',
+        'automation_id', 'token', 'status', 'revision', 'amendment_reason', 'fields', 'snapshot', 'approved_by', 'approved_at', 'sms_sent', 'sent_at',
         'viewed_at', 'signer_name', 'signature', 'signer_ip', 'signed_at', 'signed_seen_at',
     ];
 
     protected $casts = [
         'status' => 'integer',
+        'revision' => 'integer',
         'fields' => 'array',
         'snapshot' => 'array',
         'sms_sent' => 'boolean',
@@ -61,9 +63,7 @@ class AutomationContract extends Model
             'late_penalty_percent' => 'وجه التزام تأخیر پرداخت (درصد روزانه)',
             'late_penalty_daily' => 'وجه التزام تأخیر پرداخت (تومان روزانه)',
             'execution_duration' => 'مدت اجرای پروژه',
-            'warranty_panel' => 'مدت گارانتی پنل',
-            'warranty_inverter' => 'مدت گارانتی اینورتر/سانورتر',
-            'warranty_battery' => 'مدت گارانتی باتری',
+            // مدت گارانتی پنل، اینورتر و باتری فقط در ردیف همان کالا در ماده ۳ (tech_items.warranty) وارد می‌شود
             'warranty_structure' => 'مدت گارانتی سازه و تجهیزات حفاظتی',
             'termination_grace_days' => 'مهلت فسخ پس از اعلام کتبی (روز)',
             'arbiter' => 'داور مرضی‌الطرفین',
@@ -224,6 +224,33 @@ class AutomationContract extends Model
                 'amount' => (float)$c->amount,
             ])->values()->all(),
             'cheques_total' => (float)$automation->cheques->sum('amount'),
+            'amendment' => $this->amendmentData($total),
+        ];
+    }
+
+    /**
+     * اطلاعات اصلاحیه برای متن قرارداد: شماره‌ی اصلاحیه، علت و مقایسه‌ی مبلغ با آخرین نسخه‌ی امضا شده (افزایش / کاهش).
+     * برای قرارداد اصلی (revision = 0) null است.
+     */
+    private function amendmentData(float $total): ?array
+    {
+        if (!$this->revision)
+            return null;
+
+        $previous = $this->revisions()->where('revision', $this->revision - 1)->first();
+        $previousTotal = (float)($previous?->snapshot['total'] ?? 0);
+        $difference = $total - $previousTotal;
+
+        return [
+            'number' => $this->revision,
+            'reason' => $this->amendment_reason,
+            'date' => (new Verta())->format('Y/m/d'),
+            'previous_revision' => $previous?->revision,
+            'previous_signed_at' => $previous?->signed_at ? (new Verta($previous->signed_at))->format('Y/m/d') : null,
+            'previous_total' => $previousTotal,
+            'difference' => $difference,
+            'difference_type' => $difference > 0 ? 'increase' : ($difference < 0 ? 'decrease' : 'none'),
+            'difference_words' => $difference ? PersianNumber::toWords(abs($difference)) . ' تومان' : null,
         ];
     }
 
@@ -232,6 +259,83 @@ class AutomationContract extends Model
     {
         if ($this->status === self::APPROVED)
             $this->update(['status' => self::DRAFT, 'snapshot' => null]);
+    }
+
+    /**
+     * آیا مفاد مالی و اقلام فعلی فاکتور با متنی که مشتری امضا کرده فرق دارد؟
+     * (مبلغ کل، اقلام، مشخصات اقلام ماده ۳، پیش‌پرداخت‌ها و چک‌ها)
+     */
+    public function signedContentDiffers(): bool
+    {
+        if ($this->status !== self::SIGNED || !$this->snapshot)
+            return false;
+
+        // فقط مفاد اصلی مقایسه می‌شود (نه ساختار ذخیره‌سازی که در نسخه‌های قدیمی snapshot متفاوت است)
+        $rows = fn($list, array $keys, array $amountKeys) => collect(is_array($list) ? $list : [])
+            ->map(fn($row) => collect($keys)->mapWithKeys(fn($k) => [
+                $k => in_array($k, $amountKeys, true) ? (float)($row[$k] ?? 0) : (filled($row[$k] ?? null) ? (string)$row[$k] : null),
+            ])->all())
+            ->values()->all();
+        $pick = fn(array $data) => [
+            'total' => (float)($data['total'] ?? 0),
+            'item_titles' => collect($data['items'] ?? [])->pluck('title')->values()->all(),
+            'tech_items' => $rows($data['fields']['tech_items'] ?? [], ['title', 'count'], ['count']),
+            'payments' => $rows($data['payments'] ?? [], ['method', 'amount', 'date'], ['amount']),
+            'cheques' => $rows($data['cheques'] ?? [], ['bank', 'number', 'due_date', 'amount'], ['amount']),
+        ];
+
+        return json_encode($pick($this->buildData())) !== json_encode($pick($this->snapshot));
+    }
+
+    /**
+     * باز کردن اصلاحیه روی قرارداد امضا شده (افزایش / کاهش):
+     * نسخه‌ی امضا شده با امضای مشتری بایگانی می‌شود و قرارداد با شماره‌ی اصلاحیه‌ی بعدی به پیش‌نویس برمی‌گردد
+     * تا پس از ویرایش، تایید ادمین و ارسال لینک، دوباره توسط مشتری امضا شود. لینک قرارداد (token) ثابت می‌ماند.
+     */
+    public function reopenForAmendment(?string $reason = null): bool
+    {
+        if ($this->status !== self::SIGNED)
+            return false;
+
+        DB::transaction(function () use ($reason) {
+            $this->revisions()->create([
+                'revision' => $this->revision,
+                'snapshot' => $this->snapshot,
+                'amendment_reason' => $this->amendment_reason,
+                'approved_by' => $this->approved_by,
+                'approved_at' => $this->approved_at,
+                'signer_name' => $this->signer_name,
+                'signature' => $this->signature,
+                'signer_ip' => $this->signer_ip,
+                'signed_at' => $this->signed_at,
+                'archived_by' => auth()->id(),
+            ]);
+
+            $this->update([
+                'status' => self::DRAFT,
+                'revision' => $this->revision + 1,
+                'amendment_reason' => filled($reason) ? trim($reason) : null,
+                'snapshot' => null,
+                'approved_by' => null,
+                'approved_at' => null,
+                'sms_sent' => false,
+                'sent_at' => null,
+                'viewed_at' => null,
+                'signer_name' => null,
+                'signature' => null,
+                'signer_ip' => null,
+                'signed_at' => null,
+                'signed_seen_at' => null,
+            ]);
+        });
+
+        return true;
+    }
+
+    // عنوان نسخه برای پیامک‌ها و سوابق: «قرارداد» یا «اصلاحیه شماره n قرارداد»
+    public function documentTitle(): string
+    {
+        return $this->revision ? 'اصلاحیه شماره ' . PersianNumber::digits($this->revision) . ' قرارداد' : 'قرارداد';
     }
 
     public static function generateToken(): string
@@ -250,11 +354,19 @@ class AutomationContract extends Model
 
     public function getStatusLabelAttribute(): string
     {
-        return match ($this->status) {
+        $label = match ($this->status) {
             self::APPROVED => 'تایید و ارسال شده برای مشتری',
             self::SIGNED => 'امضا شده توسط مشتری',
             default => 'پیش‌نویس (در انتظار تایید ادمین)',
         };
+
+        return $this->revision ? 'اصلاحیه شماره ' . PersianNumber::digits($this->revision) . ' - ' . $label : $label;
+    }
+
+    // نسخه‌های امضا شده‌ی قبلی (قرارداد اصلی و اصلاحیه‌های پیشین)
+    public function revisions()
+    {
+        return $this->hasMany(AutomationContractRevision::class, 'contract_id')->orderBy('revision');
     }
 
     public function automation()

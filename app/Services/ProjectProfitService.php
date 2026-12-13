@@ -18,10 +18,14 @@ use Illuminate\Support\Facades\DB;
  * سود نهایی = مبلغ فروش (مبلغ نهایی فاکتور؛ فقط خرید از ما)
  *           + دریافتی‌های جانبی (خدمات ارائه شده)
  *           − قیمت خرید کالاهای فاکتور فروش (تعداد × قیمت خرید؛ فقط خرید از ما)
- *           − هزینه‌ی واقعی اقلام مصرفی نصب (مقدار مصرف × قیمت خرید واحد؛ جدا از کالاهای فاکتور، مثل باتری و سیم)
+ *             به‌جز کالاهایی که نصاب مصرف آن‌ها را اعلام کرده (هزینه‌ی آن‌ها فقط یک بار و از اعلام نصاب حساب می‌شود)
+ *           − هزینه‌ی واقعی اقلام مصرفی نصب (فقط اقلام اعلامی نصاب: مقدار مصرف × قیمت خرید واحد)
  *           − دستمزدها (دریافتی افراد از پروژه در پروفایل)
  *           − هزینه‌های جانبی
  *           − سهم معرف (فقط خرید از ما و فقط در مرحله‌ی تکمیل نهایی = درصد معرف × سود نهایی قبل از سهم معرف)
+ *
+ * هر کالا فقط یک بار در هزینه‌ها می‌آید: اقلامی که مدیر در پیش فاکتور وارد کرده روی اعلام نصاب جمع نمی‌شوند
+ * و اقلام پیش‌نیاز (وارد شده توسط مدیر هنگام ارجاع) در سود و زیان حساب نمی‌شوند.
  *
  * سود ناخالص اولیه روی خود فروش (automation) ثابت ذخیره شده و این محاسبات آن را تغییر نمی‌دهند.
  */
@@ -59,16 +63,16 @@ class ProjectProfitService
     {
         $service->loadMissing([
             'automation' => fn($q) => $q->withoutEagerLoads(),
-            'usedItems.product', 'requiredItems.product',
+            'usedItems.product',
             'financeItems.product', 'financeItems.user',
             'earnings.user' => fn($q) => $q->select('id', 'name', 'role'),
         ]);
 
         $automation = $service->purchase_source == InstallationService::INTERNAL ? $service->automation : null;
 
-        // تا وقتی نصاب اقلام مصرفی را ثبت نکرده، اقلام پیش‌نیاز مبنای برآورد هستند
-        $itemsBasis = $service->usedItems->isNotEmpty() ? 'used' : ($service->requiredItems->isNotEmpty() ? 'required' : 'none');
-        $items = ($itemsBasis === 'used' ? $service->usedItems : $service->requiredItems)
+        // هزینه‌ی اقلام مصرفی فقط از اعلام نصاب؛ اقلام پیش‌نیاز (وارد شده توسط مدیر) در سود و زیان حساب نمی‌شوند
+        $itemsBasis = $service->usedItems->isNotEmpty() ? 'used' : 'none';
+        $items = $service->usedItems
             ->map(fn(InstallationServiceItem $item) => [
                 'id' => $item->id,
                 'product_id' => $item->product_id,
@@ -108,10 +112,17 @@ class ProjectProfitService
             'description' => $e->description,
         ])->values();
 
-        $invoiceGoods = $automation ? self::invoiceGoods($automation->id) : collect();
+        // کالاهای فاکتور فروش که نصاب مصرف آن‌ها را اعلام کرده از قیمت خرید فاکتور کنار گذاشته می‌شوند
+        // تا هزینه‌شان دو بار کم نشود؛ هزینه‌ی واقعی آن‌ها همان مقدار اعلامی نصاب است
+        $declaredProductIds = $service->usedItems->pluck('product_id')->map(fn($id) => (string)$id)->unique()->all();
+        $invoiceGoods = ($automation ? self::invoiceGoods($automation->id) : collect())
+            ->map(fn(array $good) => $good + [
+                    'declared_by_installer' => in_array((string)$good['product_id'], $declaredProductIds, true),
+                ])->values();
 
         $saleAmount = $automation ? (int)$automation->final_price : 0;
-        $invoiceCost = (int)$invoiceGoods->sum('total');
+        $invoiceCost = (int)$invoiceGoods->where('declared_by_installer', false)->sum('total');
+        $invoiceDeclaredCost = (int)$invoiceGoods->where('declared_by_installer', true)->sum('total');
         $incomeTotal = (int)$incomes->sum('amount');
         $itemsCost = (int)$items->sum('total');
         $wagesTotal = (int)$wages->sum('amount');
@@ -139,6 +150,7 @@ class ProjectProfitService
             'sale_amount' => $saleAmount,
             'invoice_goods' => $invoiceGoods,
             'invoice_cost' => $invoiceCost,
+            'invoice_declared_cost' => $invoiceDeclaredCost, // قیمت خرید کالاهای فاکتور که با اعلام نصاب جایگزین شده‌اند
             'incomes' => $incomes,
             'income_total' => $incomeTotal,
             'revenue_total' => $revenue,
@@ -209,7 +221,7 @@ class ProjectProfitService
 
     /**
      * خدماتی از فاکتور فروش که برای ما هزینه دارند (قیمت خرید > 0، مثل حمل و نقل) به‌عنوان هزینه‌ی جانبی پروژه منتقل می‌شوند.
-     * قیمت خرید کالاهای فاکتور مستقیماً در سود و زیان کم می‌شود (invoiceGoods)؛ اقلام مصرفی نصب از آن‌ها جداست.
+     * قیمت خرید کالاهای فاکتور در سود و زیان کم می‌شود (invoiceGoods)، به‌جز کالاهایی که نصاب مصرف آن‌ها را اعلام کرده.
      * مبلغ فروش همه‌ی اقلام در مبلغ نهایی فاکتور است.
      */
     public static function importInvoiceServices(InstallationService $service): void
