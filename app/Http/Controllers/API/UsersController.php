@@ -300,6 +300,9 @@ class UsersController extends Controller
         if ($user) {
 
             $user = $request->user();
+            if ($user->isBlocked())
+                return $this->apiController->respondValidationError(User::BLOCKED_MESSAGE);
+
             $token = $user->createToken('api')->plainTextToken;
             $tokenRecord = $user->tokens()->latest('created_at')->first();
 
@@ -328,12 +331,21 @@ class UsersController extends Controller
             return $this->apiController->respondForbidden();
         }
         $data = User::find($request->input('id'));
-        $status = User::INACTIVE;
-        if ($data->status === $status)
-            $status = User::ACTIVE;
+        if (!$data)
+            return $this->apiController->respondValidationError('کاربر یافت نشد');
+
+        // در غیر این صورت ممکن است هیچ ادمین فعالی برای رفع مسدودی باقی نماند
+        if ($data->is(auth()->user()))
+            return $this->apiController->respondValidationError('امکان مسدود کردن حساب کاربری خودتان وجود ندارد');
+
+        $activating = $data->isBlocked();
+
+        // نشست‌های قبل از مسدودی نباید با فعال شدن دوباره معتبر شوند؛ کاربر باید مجدداً وارد شود
+        if ($activating)
+            $data->tokens()->delete();
 
         $update = $data->update([
-            'status' => $status
+            'status' => $activating ? User::ACTIVE : User::INACTIVE
         ]);
 
         if ($update) {

@@ -29,6 +29,8 @@ class User extends Authenticatable
     const ACTIVE = 0;
     const INACTIVE = 1;
 
+    const BLOCKED_MESSAGE = 'شما اجازه دسترسی به سامانه را ندارید';
+
     // سمت کاربر (role)
     const ROLE_LABELS = [
         self::ADMIN => 'ادمین',
@@ -68,6 +70,12 @@ class User extends Authenticatable
                 array_unshift($mobiles, $user->mobile);
             $user->mobiles = $mobiles;
         });
+    }
+
+    // توسط ادمین مسدود شده است؟
+    public function isBlocked(): bool
+    {
+        return (int)$this->status === self::INACTIVE;
     }
 
     public function projectEarnings()

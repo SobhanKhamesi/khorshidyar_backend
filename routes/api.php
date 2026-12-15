@@ -64,7 +64,7 @@ Route::post('intake/{token}', [IntakeFormController::class, 'submit'])->middlewa
 Route::get('contract/{token}', [ContractController::class, 'publicShow']);
 Route::post('contract/{token}/sign', [ContractController::class, 'sign'])->middleware('throttle:10,1');
 
-Route::middleware('auth:sanctum')->group(callback: function () {
+Route::middleware(['auth:sanctum', 'active'])->group(callback: function () {
 
 
     Route::group(['prefix' => 'daily-reports'], function () {
